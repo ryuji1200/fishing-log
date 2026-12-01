@@ -193,7 +193,7 @@
     <div class="card">
       <div class="note" style="margin-top:0; margin-bottom:12px;">📸 下の「釣れた魚」に<b>位置情報つきの写真</b>を入れると、日付・場所・潮汐を自動で読み取り、各魚の釣れた時刻をグラフに🐟で表示します。<b>釣行の開始・終了時間は手入力</b>（写真の時刻からまとめて入れることもできます）。</div>
       <div class="field">
-        <label>日付（写真から自動・編集可）</label>
+        <label>日付（釣行を始めた日・写真から自動・編集可）</label>
         <input type="date" id="f-date">
       </div>
       <div class="row field">
@@ -202,10 +202,11 @@
           <input type="time" id="f-start">
         </div>
         <div>
-          <label>釣行 終了</label>
+          <label>釣行 終了<span id="end-next" style="color:var(--gold); font-weight:700;"></span></label>
           <input type="time" id="f-end">
         </div>
       </div>
+      <div class="note" style="margin:-6px 0 8px 2px;">終了が開始より前の時刻なら翌日として扱います（例：21:00〜3:00）</div>
       <button type="button" class="btn ghost sm" id="fill-times" style="width:100%; margin-top:-4px; margin-bottom:4px;">🐟 釣果の時間から開始・終了を埋める</button>
       <div class="field" style="margin-bottom:0;">
         <label>場所（釣り場・スポット名）</label>
@@ -395,11 +396,40 @@ function idbTx(mode,fn){
     tx.onabort=()=>reject(tx.error||new Error("transaction aborted"));
   }));
 }
+/* ---- 日付またぎ（0時をまたぐ釣行） ----
+   記録の date は「釣行を始めた日」。時刻はその日の0時からの分で持ち、翌日の時刻は 1440 以上（翌3:00 = 1620）。 */
+function addDays(dateStr, n){
+  const [y,m,d]=String(dateStr).split("-").map(Number);
+  const t=new Date(Date.UTC(y,m-1,d+n));
+  return t.getUTCFullYear()+"-"+String(t.getUTCMonth()+1).padStart(2,"0")+"-"+String(t.getUTCDate()).padStart(2,"0");
+}
+function daysBetween(a, b){ // b - a（日数）
+  const p=s=>{ const [y,m,d]=String(s).split("-").map(Number); return Date.UTC(y,m-1,d); };
+  return Math.round((p(b)-p(a))/86400000);
+}
+// 終了が開始より前の時刻なら翌日とみなす（21:00〜3:00 → 3:00 は翌日）
+function spanEnd(start, end){ return (start!=null && end!=null && end<start) ? end+1440 : end; }
+// 開始より前の時刻の写真が、翌日（0時以降）に撮ったものかどうか
+function isNextDayTime(t, start, end){
+  if(start==null || t==null || t>=start) return false;
+  return (end!=null && end<start) ? t<=end+60 : (start-t)>720;
+}
+// 「翌3:00」のように表示する
+function fmtTripTime(m){ return m>=1440 ? "翌"+fmtMinHM(m-1440) : fmtMinHM(m); }
+// 日付またぎに対応する前に保存した記録を読み替える（保存し直したときにこの形で残る）
+function normalizeRec(r){
+  if(!r) return r;
+  if(r.start!=null && r.end!=null && r.end<r.start){
+    const endRaw=r.end; r.end=endRaw+1440;
+    (r.fish||[]).forEach(f=>{ if(f && f.t!=null && isNextDayTime(+f.t, r.start, endRaw)) f.t=+f.t+1440; });
+  }
+  return r;
+}
 // 記録の取得（釣行日付の新しい順。同日は開始時刻→登録順で安定化）
 function dbGetAllRecords(){
   return idbTx("readonly",store=>new Promise((res,rej)=>{
     const out=[]; const c=store.openCursor();
-    c.onsuccess=e=>{ const cur=e.target.result; if(cur){ out.push(cur.value); cur.continue(); } else {
+    c.onsuccess=e=>{ const cur=e.target.result; if(cur){ out.push(normalizeRec(cur.value)); cur.continue(); } else {
       out.sort((a,b)=>{
         const da=a.date||"", db=b.date||"";
         if(da!==db) return db<da ? -1 : 1;          // 日付の新しい順（YYYY-MM-DD文字列比較）
@@ -416,7 +446,7 @@ function dbPutRecord(rec){ return idbTx("readwrite",store=>store.put(rec)); }
 function dbDeleteRecord(id){ return idbTx("readwrite",store=>store.delete(id)); }
 function dbClearRecords(){ return idbTx("readwrite",store=>store.clear()); }
 function idbReq(q){ return new Promise((res,rej)=>{ q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }); }
-function dbGetRecord(id){ return idbTx("readonly",store=>idbReq(store.get(id))); }
+function dbGetRecord(id){ return idbTx("readonly",store=>idbReq(store.get(id))).then(normalizeRec); }
 function dbCountRecords(){ return idbTx("readonly",store=>idbReq(store.count())); }
 
 /* ---- バックアップの催促 ---- */
@@ -687,10 +717,32 @@ async function getTide(pc, hc, dateStr){
 }
 
 /* ===================== 描画 ===================== */
+// 当日と翌日の潮汐を1本につなぐ（翌日分は m に 1440 を足す）
+function joinTides(tide, tide2){
+  const sh=a=>(a||[]).map(p=>({m:p.m+1440, h:p.h}));
+  if(!tide2) return {points:tide.points||[], flood:tide.flood||[], edd:tide.edd||[]};
+  const last=(tide.points||[]).length ? tide.points[tide.points.length-1].m : -1;
+  return {
+    points:(tide.points||[]).concat(sh(tide2.points).filter(p=>p.m>last)),
+    flood:(tide.flood||[]).concat(sh(tide2.flood)),
+    edd:(tide.edd||[]).concat(sh(tide2.edd)),
+  };
+}
 // span: {start,end}（分）… 釣行時間帯を帯で表示 / fishMarks: [{m,label}] … 各魚の釣れた時刻を🐟で表示
-function drawTide(canvas, tide, span, fishMarks){
-  const pts=tide.points;
-  if(!pts||!pts.length) return;
+// 0時をまたぐ釣行（end や釣れた時刻が 1440 超）は、tide2（翌日の潮汐）をつないで12時〜翌12時を中心に描く
+function drawTide(canvas, tide, span, fishMarks, tide2){
+  const marks=(fishMarks||[]).map(f=>f.m);
+  const ext=needsNextDay(span, marks);
+  let lo=0, hi=1440;
+  if(ext){
+    const ev=[span&&span.start, span&&span.end, ...marks].filter(v=>v!=null);
+    lo=Math.max(0,    Math.min(720,  Math.floor((Math.min(...ev)-120)/360)*360));
+    hi=Math.min(2880, Math.max(2160, Math.ceil((Math.max(...ev)+120)/360)*360));
+  }
+  const all=joinTides(tide, ext?tide2:null);
+  // 表示範囲の点（端の外側に1点ずつ残して線が途切れないように）
+  const pts=all.points.filter((p,i,a)=>(p.m>=lo&&p.m<=hi) || (a[i+1]&&a[i+1].m>=lo&&p.m<lo) || (a[i-1]&&a[i-1].m<=hi&&p.m>hi));
+  if(!pts.length) return;
   const dpr=window.devicePixelRatio||1;
   // 意図した表示高さは data-h に保持（canvas.height属性は描画解像度で上書きされるため当てにしない）
   const cssH=parseInt(canvas.dataset.h)|| parseInt(canvas.getAttribute("height"))||200;
@@ -707,16 +759,23 @@ function drawTide(canvas, tide, span, fishMarks){
   let hmin=Infinity,hmax=-Infinity;
   for(const p of pts){ if(p.h<hmin)hmin=p.h; if(p.h>hmax)hmax=p.h; }
   const range=Math.max(20,hmax-hmin); hmin-=range*0.12; hmax+=range*0.18;
-  const X=m=>padL+(m/1440)*W;
+  const X=m=>padL+((m-lo)/(hi-lo))*W;
   const Y=h=>padT+(1-(h-hmin)/(hmax-hmin))*H;
   const hAt=m=>{ // 線形補間
     for(let i=1;i<pts.length;i++){ if(pts[i].m>=m){ const a=pts[i-1],b=pts[i]; const t=(m-a.m)/(b.m-a.m||1); return a.h+(b.h-a.h)*t; } }
     return pts[pts.length-1].h;
   };
 
-  ctx.strokeStyle="rgba(255,255,255,.07)"; ctx.fillStyle="#9fc0db"; ctx.font="10px sans-serif"; ctx.textAlign="center";
-  for(let hr=0;hr<=24;hr+=6){ const x=X(hr*60); ctx.beginPath(); ctx.moveTo(x,padT); ctx.lineTo(x,padT+H); ctx.stroke(); ctx.fillText(hr+"時",x,cssH-7); }
+  ctx.font="10px sans-serif"; ctx.textAlign="center";
+  for(let m=lo;m<=hi;m+=360){
+    const x=X(m), midnight=(m===1440 && ext); // 日中の釣行は従来どおり右端を「24時」と表示
+    ctx.strokeStyle = midnight ? "rgba(255,255,255,.28)" : "rgba(255,255,255,.07)";
+    ctx.beginPath(); ctx.moveTo(x,padT); ctx.lineTo(x,padT+H); ctx.stroke();
+    ctx.fillStyle = midnight ? "#e8f1f8" : "#9fc0db";
+    ctx.fillText(midnight ? "翌0時" : (ext ? (m/60)%24 : m/60)+"時", Math.min(Math.max(x,12),cssW-12), cssH-7);
+  }
 
+  ctx.save(); ctx.beginPath(); ctx.rect(padL,0,W,cssH); ctx.clip(); // 表示範囲の外にはみ出さない
   ctx.beginPath(); ctx.moveTo(X(pts[0].m),Y(pts[0].h));
   for(const p of pts) ctx.lineTo(X(p.m),Y(p.h));
   ctx.lineTo(X(pts[pts.length-1].m),padT+H); ctx.lineTo(X(pts[0].m),padT+H); ctx.closePath();
@@ -728,14 +787,15 @@ function drawTide(canvas, tide, span, fishMarks){
   for(const p of pts) ctx.lineTo(X(p.m),Y(p.h));
   ctx.strokeStyle="#36c2ff"; ctx.lineWidth=2.5; ctx.stroke();
 
-  for(const e of (tide.flood||[])){ ctx.beginPath(); ctx.arc(X(e.m),Y(e.h),3.5,0,Math.PI*2); ctx.fillStyle="#36c2ff"; ctx.fill(); }
-  for(const e of (tide.edd||[])){ ctx.beginPath(); ctx.arc(X(e.m),Y(e.h),3.5,0,Math.PI*2); ctx.fillStyle="#2bd9a8"; ctx.fill(); }
+  for(const e of all.flood){ if(e.m<lo||e.m>hi) continue; ctx.beginPath(); ctx.arc(X(e.m),Y(e.h),3.5,0,Math.PI*2); ctx.fillStyle="#36c2ff"; ctx.fill(); }
+  for(const e of all.edd){ if(e.m<lo||e.m>hi) continue; ctx.beginPath(); ctx.arc(X(e.m),Y(e.h),3.5,0,Math.PI*2); ctx.fillStyle="#2bd9a8"; ctx.fill(); }
+  ctx.restore();
 
   // 釣行時間帯（開始〜終了）を帯で表示
   if(span && (span.start!=null || span.end!=null)){
     const s=span.start!=null?span.start:span.end;
     const e=span.end!=null?span.end:span.start;
-    const xs=X(Math.max(0,Math.min(s,e))), xe=X(Math.min(1440,Math.max(s,e)));
+    const xs=X(Math.max(lo,Math.min(s,e))), xe=X(Math.min(hi,Math.max(s,e)));
     if(xe>xs+0.5){
       ctx.fillStyle="rgba(255,209,102,.16)";
       ctx.fillRect(xs,padT,xe-xs,H);
@@ -752,8 +812,12 @@ function drawTide(canvas, tide, span, fishMarks){
   if(fishMarks && fishMarks.length){
     ctx.font="13px sans-serif"; ctx.textAlign="center";
     for(const fm of fishMarks){
-      if(fm.m==null || fm.m<0 || fm.m>1440) continue;
-      const x=X(fm.m), y=Y(hAt(fm.m));
+      if(fm.m==null || fm.m<lo || fm.m>hi) continue;
+      const x=X(fm.m);
+      if(fm.m>all.points[all.points.length-1].m){ // 潮汐の無い時刻（翌日分の無い古い記録）は下端に置く
+        ctx.fillText("🐟", x, padT+H-4); continue;
+      }
+      const y=Y(hAt(fm.m));
       // 曲線上の位置に縦線
       ctx.strokeStyle="rgba(255,209,102,.55)"; ctx.lineWidth=1; ctx.setLineDash([2,3]);
       ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,padT+H); ctx.stroke(); ctx.setLineDash([]);
@@ -954,17 +1018,24 @@ function formRepMinute(){
   if(!span && !marks.length && el("f-date").value===ymd(new Date())){ const n=new Date(); return n.getHours()*60+n.getMinutes(); } // 今日で時刻未入力なら今の時刻
   return repMinute(span, marks);
 }
+// 代表時刻が翌日（1440以上）なら、翌日の天気のその時刻を使う
+function wxTarget(dateStr, minute){
+  const off=Math.max(0, Math.floor(minute/1440));
+  return {date:addDays(dateStr, off), minute:minute-off*1440};
+}
 function renderWx(){
   const box=el("wx-info");
   if(!currentWxDay){ return; }
-  box.innerHTML=fmtWeather(weatherAt(currentWxDay, formRepMinute()));
+  const tg=wxTarget(el("f-date").value, formRepMinute());
+  if(formLat!=null && currentWxDay.k!==wxKey(formLat, formLon, tg.date)){ refreshWx(); return; } // 代表時刻が日付をまたいだ
+  box.innerHTML=fmtWeather(weatherAt(currentWxDay, tg.minute));
 }
 async function refreshWx(){
-  const box=el("wx-info"), dateStr=el("f-date").value;
+  const box=el("wx-info"), baseDate=el("f-date").value;
   const token=++wxReqToken;
   currentWxDay=null;
-  if(formLat==null || formLon==null || !dateStr){ box.textContent=""; return; }
-  const lat=formLat, lon=formLon;
+  if(formLat==null || formLon==null || !baseDate){ box.textContent=""; return; }
+  const lat=formLat, lon=formLon, dateStr=wxTarget(baseDate, formRepMinute()).date;
   box.innerHTML='<span class="spinner" style="width:12px;height:12px"></span>天気を取得中…';
   try{
     const day=await getWeatherDay(lat, lon, dateStr);
@@ -984,12 +1055,51 @@ function openMapLightbox(lat,lon){
 }
 function closeMapLightbox(){ el("map-lightbox").classList.remove("on"); el("map-lightbox-frame").src=""; }
 
-// 釣行時間帯 {start,end}（分）。未入力ならnull。
+// 釣行時間帯 {start,end}（分）。未入力ならnull。終了が開始より前の時刻なら翌日（end は 1440 以上）。
 function tripSpan(){
   const s=el("f-start").value, e=el("f-end").value;
   const start=s?parseHM(s):null, end=e?parseHM(e):null;
   if(start==null && end==null) return null;
-  return {start, end};
+  return {start, end:spanEnd(start, end)};
+}
+// 終了欄の横に「翌日」と出す
+function updateEndNextLabel(){
+  const sp=tripSpan();
+  el("end-next").textContent = (sp && sp.end!=null && sp.end>=1440) ? "（翌日）" : "";
+}
+// 写真の撮影日時から釣行の日付（＝始めた日）を決める。いちばん早く撮った写真の日付を使い、
+// それが0時を過ぎてから撮ったもの（開始時刻より前の時刻）なら前日にする。手で日付を変えたら触らない。
+function autoDateFromPhotos(){
+  if(userEditedDate) return;
+  let best=null;
+  document.querySelectorAll("#fish-list .fish-item").forEach(r=>{
+    const d=r.dataset.pdate, t=r.dataset.ptime;
+    if(!d || t==null || t==="") return;
+    const k=d+" "+String(t).padStart(4,"0");
+    if(!best || k<best.k) best={k, d, t:+t};
+  });
+  if(!best) return;
+  const s=el("f-start").value, e=el("f-end").value;
+  const d = isNextDayTime(best.t, s?parseHM(s):null, e?parseHM(e):null) ? addDays(best.d,-1) : best.d;
+  photoDateLocked=true;
+  if(el("f-date").value!==d){ el("f-date").value=d; refreshTide(); refreshWx(); }
+}
+// グラフ・天気に翌日分が必要か
+function needsNextDay(span, marks){
+  return !!((span && span.end!=null && span.end>1440) || (marks||[]).some(m=>m!=null && m>1440));
+}
+// 翌日の潮汐（0時をまたぐ釣行のグラフ用）。同じ基準港の翌日分を取る
+let currentTide2=null;
+async function ensureNextDayTide(){
+  const base=currentTide;
+  if(!base || !needsNextDay(tripSpan(), collectFishMarks().map(x=>x.m))) return;
+  const next=addDays(base.date,1);
+  if(currentTide2 && currentTide2.date===next && currentTide2.pc===base.pc && currentTide2.hc===base.hc) return;
+  try{
+    const t2=await getTide(base.pc, base.hc, next);
+    if(currentTide!==base) return;
+    currentTide2=t2; redrawTideMarks();
+  }catch(e){ /* 翌日分が取れなくても当日分だけで描く */ }
 }
 function setPortInfo(html){ el("port-info").innerHTML=html; }
 
@@ -1071,6 +1181,7 @@ async function refreshTide(coords){
     if(token!==tideReqToken) return; // 古いリクエストは破棄
     currentTide=tide;
     renderTide(tide);
+    ensureNextDayTide(); // 0時をまたぐ釣行なら翌日分も取ってグラフをつなぐ
   }catch(e){
     if(token!==tideReqToken) return;
     currentTide=null; currentPort=null;
@@ -1088,7 +1199,8 @@ function renderTide(tide){
   const _fishMarks = (typeof collectFishMarks==="function") ? collectFishMarks() : [];
   el("tide-status").style.display="none";
   const cv=el("tide-canvas"); cv.style.display="block";
-  drawTide(cv, tide, tripSpan(), _fishMarks);
+  if(currentTide2 && (currentTide2.date!==addDays(tide.date,1) || currentTide2.hc!==tide.hc || currentTide2.pc!==tide.pc)) currentTide2=null;
+  drawTide(cv, tide, tripSpan(), _fishMarks, currentTide2);
 
   el("tide-type").textContent = tide.tideType||"—";
   el("moon-info").textContent = tide.moonAge!=null ? `🌙 月齢 ${tide.moonAge.toFixed(1)}` : "";
@@ -1170,18 +1282,16 @@ function addFishRow(name="",size="",photo="",tmin=null){
     if(!meta || (!meta.date && meta.lat==null)){
       hint.className="exif-hint show"; hint.innerHTML=`<span>📷 この写真に撮影日時・位置の情報はありません</span>`; return;
     }
-    // --- 撮影日時 → この魚の釣れた時刻（行に保持）＋記録の日付（最初の1枚でFIX。時刻は手動の釣行時間と分離）---
+    // --- 撮影日時 → この魚の釣れた時刻（行に撮影日と時刻を保持）＋記録の日付（いちばん早い写真の日。0時過ぎなら前日）---
     if(meta.date && meta.time){
-      row.dataset.tmin = parseHM(meta.time);   // この魚の釣れた時刻（潮汐グラフのマーク用）
-      const lockedDate = userEditedDate || photoDateLocked;
-      if(!lockedDate){
-        const dateChanged = el("f-date").value!==meta.date;
-        el("f-date").value=meta.date;          // 日付のみ自動。釣行の開始/終了時間は手動入力。
-        photoDateLocked=true;
-        if(dateChanged) refreshWx();
-      }
+      row.dataset.pdate = meta.date;
+      row.dataset.ptime = parseHM(meta.time);
+      delete row.dataset.tmin;
+      autoDateFromPhotos();                    // 日付のみ自動。釣行の開始/終了時間は手動入力。
       msgs.push(`🕒 ${meta.date} ${meta.time}`);
+      updateEndNextLabel();
       redrawTideMarks();                       // 釣れた時刻のマークを更新
+      ensureNextDayTide();
     }
     // --- GPS → 場所名＋潮汐（最初の1枚でFIX）---
     if(meta.lat!=null && meta.lon!=null){
@@ -1217,38 +1327,54 @@ function addFishRow(name="",size="",photo="",tmin=null){
     hint.className="exif-hint show"; hint.innerHTML=`<span>${msgs.map(esc).join("　")}${meta.date?"<br>撮影日時を反映しました":""}${guide}</span>`;
     if(meta.date && !noLoc && !photoLocLocked) refreshTide(); // 場所はあるが座標なし → 既存の場所名で潮汐
   }
-  row.querySelector(".rm").onclick=()=>{ setPhoto(""); delete row.dataset.tmin; redrawTideMarks(); };
-  row.querySelector(".del").onclick=()=>{ row.remove(); redrawTideMarks(); };
+  const forgetPhotoTime=()=>{ delete row.dataset.tmin; delete row.dataset.pdate; delete row.dataset.ptime; };
+  row.querySelector(".rm").onclick=()=>{ setPhoto(""); forgetPhotoTime(); autoDateFromPhotos(); updateEndNextLabel(); redrawTideMarks(); };
+  row.querySelector(".del").onclick=()=>{ row.remove(); autoDateFromPhotos(); updateEndNextLabel(); redrawTideMarks(); };
   el("fish-list").appendChild(row);
+}
+// この魚の釣れた時刻（記録の日付の0時からの分。翌日なら1440以上）
+function rowTmin(r){
+  const d=r.dataset.pdate, t=r.dataset.ptime;
+  if(d && t!=null && t!==""){
+    const off=daysBetween(el("f-date").value, d);
+    return (off===0 || off===1) ? +t+off*1440 : +t; // 釣行の日と翌日以外の写真は、時刻だけで置く
+  }
+  if(r.dataset.tmin!=null && r.dataset.tmin!==""){ const m=parseInt(r.dataset.tmin,10); return isNaN(m)?null:m; }
+  return null;
 }
 // フォーム内の全魚の「釣れた時刻」を集める（分単位）
 function collectFishMarks(){
   const marks=[];
   document.querySelectorAll("#fish-list .fish-item").forEach(r=>{
-    if(r.dataset.tmin!=null && r.dataset.tmin!==""){
-      const m=parseInt(r.dataset.tmin,10);
-      if(!isNaN(m)){ const nm=(r.querySelector(".name").value||"").trim(); marks.push({m, label:nm}); }
-    }
+    const m=rowTmin(r);
+    if(m!=null){ const nm=(r.querySelector(".name").value||"").trim(); marks.push({m, label:nm}); }
   });
   return marks;
 }
 // 記録タブの潮汐グラフを、釣行時間帯＋各魚の釣れた時刻マーク付きで再描画
 function redrawTideMarks(){
   if(currentTide && el("view-log").classList.contains("on")){
-    drawTide(el("tide-canvas"), currentTide, tripSpan(), collectFishMarks());
+    drawTide(el("tide-canvas"), currentTide, tripSpan(), collectFishMarks(), currentTide2);
   }
   renderWx();
 }
+// 釣行の開始・終了を変えたとき（日付またぎの判定・日付の自動補正・グラフ・天気）
+function onTripTimesChanged(){
+  autoDateFromPhotos();
+  updateEndNextLabel();
+  redrawTideMarks();
+  ensureNextDayTide();
+}
 function fmtMinHM(m){ return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0"); }
-// 釣果（魚）の時刻の最小・最大で、釣行 開始・終了を埋める
+// 釣果（魚）の時刻の最小・最大で、釣行 開始・終了を埋める（0時をまたいでいれば終了は翌日になる）
 function fillTimesFromFish(){
   const marks=collectFishMarks().map(x=>x.m).filter(m=>m!=null);
   if(!marks.length){ toast("時刻つきの釣果写真がありません"); return; }
   const min=Math.min(...marks), max=Math.max(...marks);
-  el("f-start").value=fmtMinHM(min);
-  el("f-end").value=fmtMinHM(max);
-  redrawTideMarks();
-  toast("釣果の時間から開始・終了を入れました");
+  el("f-start").value=fmtMinHM(min%1440);
+  el("f-end").value=fmtMinHM(max%1440);
+  onTripTimesChanged();
+  toast(max>=1440 && min<1440 ? "釣果の時間から開始・終了を入れました（終了は翌日）" : "釣果の時間から開始・終了を入れました");
 }
 function getFish(){
   const out=[];
@@ -1256,7 +1382,7 @@ function getFish(){
     const name=r.querySelector(".name").value.trim();
     const size=r.querySelector(".size").value.trim();
     const photo=r.querySelector(".photo-btn").dataset.photo||"";
-    const tmin=(r.dataset.tmin!=null&&r.dataset.tmin!=="")?parseInt(r.dataset.tmin,10):null; // 釣れた時刻(分)
+    const tmin=rowTmin(r); // 釣れた時刻(分)
     if(name||size||photo) out.push({name,size,photo,t:tmin});
   });
   return out;
@@ -1398,6 +1524,7 @@ function resetForm(){
   el("fish-list").innerHTML=""; addFishRow();
   userEditedDate=false; userEditedLoc=false; // 写真の自動反映を再び許可
   photoDateLocked=false; photoLocLocked=false; // 写真FIXを解除（新しい釣行）
+  currentTide2=null; updateEndNextLabel();
   hideLocMap(); setGpsMsg("");
   editingId=null; editingCreatedAt=null; editingWeather=null; setEditingUI(false); // 編集モード解除
   refreshTide();
@@ -1421,24 +1548,33 @@ async function saveTrip(){
   // 天気：座標があれば代表時刻の値を記録に残す。取れなければ後で履歴タブを開いたときに付け直す。
   let weather=null;
   if(formLat!=null && formLon!=null){
-    const k=wxKey(formLat, formLon, dateStr);
+    const tg=wxTarget(dateStr, formRepMinute());
+    const k=wxKey(formLat, formLon, tg.date);
     try{
-      const day = (currentWxDay && currentWxDay.k===k) ? currentWxDay : await withTimeout(getWeatherDay(formLat, formLon, dateStr), 5000);
-      if(day) weather=weatherAt(day, formRepMinute());
+      const day = (currentWxDay && currentWxDay.k===k) ? currentWxDay : await withTimeout(getWeatherDay(formLat, formLon, tg.date), 5000);
+      if(day) weather=weatherAt(day, tg.minute);
     }catch(e){ /* 圏外など */ }
     if(!weather && editingWeather && editingWeather.k===k) weather=editingWeather;
+  }
+  // 0時をまたぐ釣行は翌日の潮汐も残す（履歴のグラフと分析で使う）
+  const tide = currentTide && currentTide.date===dateStr ? currentTide : null;
+  let tide2=null;
+  if(tide && needsNextDay(span, fish.map(f=>f.t))){
+    const next=addDays(dateStr,1);
+    if(currentTide2 && currentTide2.date===next && currentTide2.hc===tide.hc && currentTide2.pc===tide.pc) tide2=currentTide2;
+    else { try{ tide2=await withTimeout(getTide(tide.pc, tide.hc, next), 5000); }catch(e){ /* 圏外など。当日分だけ残す */ } }
   }
   const rec={
     id: editing ? editingId : (Date.now().toString(36)+Math.random().toString(36).slice(2,6)),
     date: dateStr,
     start: span?span.start:null,   // 釣行 開始（分・手動）
-    end: span?span.end:null,       // 釣行 終了（分・手動）
+    end: span?span.end:null,       // 釣行 終了（分・手動。翌日なら1440以上）
     time: el("f-start").value||"", // 互換: 一覧表示用に開始時刻文字列も保持
     loc,
     lat: formLat, lon: formLon, geoSrc: formGeoSrc, geoV: GEO_VER, // 釣り場の座標と出どころ（地図ピン・天気用）
     weather,
     pc: currentPort ? currentPort.pc : null, hc: currentPort ? currentPort.hc : null,
-    tide: currentTide && currentTide.date===dateStr ? currentTide : null, // 潮汐スナップショット
+    tide, tide2,                   // 潮汐スナップショット（tide2 は翌日分。日付をまたぐときだけ）
     tideType: currentTide ? currentTide.tideType : "",
     moonAge: currentTide ? currentTide.moonAge : null,
     fish,
@@ -1528,7 +1664,7 @@ async function renderHistory(){
     const tideInfo = r.tide ? `<div class="kv"><b>潮汐:</b> ${esc(r.tide.harborName||"")}${r.tide.sunrise?` ／ 🌅${esc(r.tide.sunrise)} 🌇${esc(r.tide.sunset||"")}`:""}</div>` : "";
     // 釣行時間の表示：開始〜終了（旧データは単一time）
     let timeStr="";
-    if(r.start!=null||r.end!=null){ timeStr=(r.start!=null?fmtMinHM(r.start):"")+"〜"+(r.end!=null?fmtMinHM(r.end):""); }
+    if(r.start!=null||r.end!=null){ timeStr=(r.start!=null?fmtMinHM(r.start):"")+"〜"+(r.end!=null?fmtTripTime(r.end):""); }
     else if(r.time){ timeStr=esc(r.time); }
     div.innerHTML=`
       <div class="top">
@@ -1555,7 +1691,7 @@ async function renderHistory(){
       const mc=div.querySelector(".mini-canvas");
       const histMarks=(r.fish||[]).filter(f=>f.t!=null).map(f=>({m:f.t, label:f.name||""}));
       const histSpan=(r.start!=null||r.end!=null)?{start:r.start,end:r.end}:(r.time?{start:parseHM(r.time),end:null}:null);
-      drawTide(mc, r.tide, histSpan, histMarks);
+      drawTide(mc, r.tide, histSpan, histMarks, r.tide2);
     }
     div.querySelectorAll(".zoom").forEach(im=>im.onclick=()=>openLightbox(im.src));
     const mapBtn=div.querySelector(".map-btn");
@@ -1564,7 +1700,7 @@ async function renderHistory(){
     div.querySelector(".edit").onclick=()=>startEdit(r);
     div.querySelector(".dup").onclick=()=>{
       el("f-date").value=ymd(new Date());
-      el("f-start").value=""; el("f-end").value="";
+      el("f-start").value=""; el("f-end").value=""; updateEndNextLabel();
       el("f-loc").value=r.loc||""; el("f-tackle").value=r.tackle||"";
       userEditedLoc=!!r.loc; userEditedDate=false; // 引き継いだ場所は尊重
       photoDateLocked=false; photoLocLocked=!!r.loc;
@@ -1617,9 +1753,10 @@ async function backfillRecords(){
           lat=g?g.lat:null; lon=g?g.lon:null;
         }
         const moved = needGeo && hasGeo && (lat==null || haversine(r.lat, r.lon, lat, lon)>3);
+        const tg=wxTarget(r.date, recRepMinute(r)); // 0時をまたぐ釣行は翌日の天気になることがある
         if((needWx || moved) && dateOK && lat!=null && lon!=null){
-          const day=await getWeatherDay(lat, lon, r.date);
-          if(day) weather=weatherAt(day, recRepMinute(r));
+          const day=await getWeatherDay(lat, lon, tg.date);
+          if(day) weather=weatherAt(day, tg.minute);
         }
         // 取得中に編集されていても壊さないよう、書く直前に読み直し、読んだときと同じ状態の項目だけ書く
         const fresh=await dbGetRecord(r.id);
@@ -1633,7 +1770,7 @@ async function backfillRecords(){
           if(moved){ fresh.weather=null; fixed++; } // 違う場所の天気は消す（下で取り直せていれば入れ直す）
           did=true;
         }
-        if(weather && !fresh.weather && fresh.date===r.date && fresh.lat!=null && weather.k===wxKey(fresh.lat, fresh.lon, fresh.date)){ fresh.weather=weather; did=true; }
+        if(weather && !fresh.weather && fresh.date===r.date && fresh.lat!=null && weather.k===wxKey(fresh.lat, fresh.lon, wxTarget(fresh.date, recRepMinute(fresh)).date)){ fresh.weather=weather; did=true; }
         if(did){ await dbPutRecord(fresh); changed=true; }
         if(!did || (dateOK && !fresh.weather && fresh.lat!=null)) _bfFailed.add(r.id); // 付けられなかったものは今回はあきらめる（次回起動時にやり直す）
       }catch(e){ _bfFailed.add(r.id); }
@@ -1649,7 +1786,8 @@ async function startEdit(r){
   editingId=r.id; editingCreatedAt=r.createdAt;
   el("f-date").value=r.date||"";
   el("f-start").value = r.start!=null ? fmtMinHM(r.start) : (r.time||""); // 旧データはtimeを開始に
-  el("f-end").value   = r.end!=null ? fmtMinHM(r.end) : "";
+  el("f-end").value   = r.end!=null ? fmtMinHM(r.end%1440) : ""; // 翌日の終了は時刻だけ入れる（開始より前なので翌日と判定される）
+  updateEndNextLabel();
   el("f-loc").value=r.loc||"";
   el("f-tackle").value=r.tackle||"";
   el("f-memo").value=r.memo||"";
@@ -1670,7 +1808,8 @@ async function startEdit(r){
   }
   // 保存済みの潮汐スナップショットがあれば復元（無ければ場所から取り直す）
   const keepTide = r.tide && !recheck;
-  if(keepTide){ currentTide=r.tide; currentPort={pc:r.pc,hc:r.hc,name:r.tide.harborName}; renderTide(r.tide); }
+  currentTide2 = keepTide ? (r.tide2||null) : null;
+  if(keepTide){ currentTide=r.tide; currentPort={pc:r.pc,hc:r.hc,name:r.tide.harborName}; renderTide(r.tide); ensureNextDayTide(); }
   else { currentTide=null; currentPort=null; }
   setEditingUI(true);
   switchView("log");
@@ -1703,12 +1842,15 @@ function tideHeightAt(pts, m){
 }
 const PHASES=["上げ潮","満潮前後","下げ潮","干潮前後"];
 // その時刻の潮の動き。満潮・干潮の前後30分は「前後」、それ以外は潮位の傾きで上げ/下げ。
+// tide は joinTides() でつないだ当日＋翌日の潮汐でもよい（翌日の時刻は 1440 以上）
 function tidePhase(tide, m){
   const pts=tide && tide.points;
   if(!pts || pts.length<2 || m==null) return null;
+  const last=pts[pts.length-1].m;
+  if(m<0 || m>last) return null; // 潮汐の無い時刻（翌日分の無い記録の0時以降など）
   for(const e of (tide.flood||[])) if(Math.abs(e.m-m)<=30) return "満潮前後";
   for(const e of (tide.edd||[]))   if(Math.abs(e.m-m)<=30) return "干潮前後";
-  const d=tideHeightAt(pts, Math.min(1439,m+20)) - tideHeightAt(pts, Math.max(0,m-20));
+  const d=tideHeightAt(pts, Math.min(last-1,m+20)) - tideHeightAt(pts, Math.max(0,m-20));
   return d>0 ? "上げ潮" : d<0 ? "下げ潮" : null;
 }
 const HOUR_BINS=["0〜3時","3〜6時","6〜9時","9〜12時","12〜15時","15〜18時","18〜21時","21〜24時"];
@@ -1765,19 +1907,22 @@ async function renderStats(){
   const phase={}, phaseMin={}, phaseIn={}, hour=new Array(8).fill(0), hourMin=new Array(8).fill(0), hourIn=new Array(8).fill(0);
   PHASES.forEach(p=>{ phase[p]=0; phaseMin[p]=0; phaseIn[p]=0; });
   let timed=0, timedTide=0, spanTrips=0;
+  // 0時をまたぐ釣行は、翌日の時刻（1440以上）を時刻の区分では「0時からの時刻」に戻し、潮は翌日分をつないで判定する
+  const hourBin=m=>Math.min(7, Math.max(0, Math.floor((((m%1440)+1440)%1440)/180)));
   recs.forEach(r=>{
     const hasSpan = r.start!=null && r.end!=null && r.end>r.start;
+    const tide = r.tide ? joinTides(r.tide, r.tide2) : null;
     r.fish.filter(hit).forEach(f=>{
       if(f.t==null || isNaN(+f.t)) return;
-      const t=+f.t, hb=Math.min(7, Math.max(0, Math.floor(t/180))), inSpan=hasSpan && t>=r.start && t<=r.end;
+      const t=+f.t, hb=hourBin(t), inSpan=hasSpan && t>=r.start && t<=r.end;
       timed++; hour[hb]++; if(inSpan) hourIn[hb]++;
-      const p=tidePhase(r.tide, t); if(p){ phase[p]++; timedTide++; if(inSpan) phaseIn[p]++; }
+      const p=tidePhase(tide, t); if(p){ phase[p]++; timedTide++; if(inSpan) phaseIn[p]++; }
     });
     if(hasSpan){
       spanTrips++;
       for(let m=r.start; m<r.end; m+=5){ // 5分刻みで数える
-        hourMin[Math.min(7, Math.floor(m/180))]+=5;
-        const p=tidePhase(r.tide, m); if(p) phaseMin[p]+=5;
+        hourMin[hourBin(m)]+=5;
+        const p=tidePhase(tide, m); if(p) phaseMin[p]+=5;
       }
     }
   });
@@ -1891,8 +2036,8 @@ async function init(){
   el("f-date").addEventListener("change", refreshTide);
   el("f-date").addEventListener("change", refreshWx);
   el("f-loc").addEventListener("change", refreshTide); // 場所確定（blur/Enter）で潮汐を自動取得
-  // 釣行 開始・終了時間 → 潮汐グラフの帯と天気の時刻を更新（手動入力）
-  const onSpanChange=()=>{ if(currentTide){ drawTide(el("tide-canvas"), currentTide, tripSpan(), collectFishMarks()); } renderWx(); };
+  // 釣行 開始・終了時間 → 日付またぎの判定、潮汐グラフの帯と天気の時刻を更新（手動入力）
+  const onSpanChange=onTripTimesChanged;
   el("f-start").addEventListener("input", onSpanChange);
   el("f-end").addEventListener("input", onSpanChange);
   el("fill-times").onclick=fillTimesFromFish;
@@ -1917,7 +2062,7 @@ async function init(){
   el("map-lightbox").onclick=closeMapLightbox;
   // 写真の位置が実際の釣り場と違うとき用：ピンを外し、場所名があればその位置で出し直す
   el("loc-map-clear").onclick=e=>{ e.preventDefault(); hideLocMap(); photoLocLocked=false; setGpsMsg(""); refreshTide(); };
-  window.addEventListener("resize", ()=>{ if(currentTide && el("view-log").classList.contains("on")) drawTide(el("tide-canvas"), currentTide, tripSpan(), collectFishMarks()); });
+  window.addEventListener("resize", ()=>{ if(currentTide && el("view-log").classList.contains("on")) drawTide(el("tide-canvas"), currentTide, tripSpan(), collectFishMarks(), currentTide2); });
 
   refreshTide(); // 起動時は場所未入力 → 案内表示
 }
