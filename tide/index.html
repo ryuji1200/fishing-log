@@ -288,9 +288,9 @@ async function getWeather(loc, date){
   let url;
   const common=`latitude=${loc.lat}&longitude=${loc.lon}&timezone=Asia%2FTokyo&wind_speed_unit=ms&start_date=${date}&end_date=${date}`;
   if(diff>=-80){
-    url=`https://api.open-meteo.com/v1/forecast?${common}&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max`;
+    url=`https://api.open-meteo.com/v1/forecast?${common}&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max`;
   }else{
-    url=`https://archive-api.open-meteo.com/v1/archive?${common}&hourly=temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min`;
+    url=`https://archive-api.open-meteo.com/v1/archive?${common}&hourly=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min`;
   }
   const r=await fetch(url);
   if(!r.ok) throw new Error("天気の取得に失敗しました ("+r.status+")");
@@ -447,6 +447,7 @@ function renderWeather(err){
   const h=lastWx.hourly, dl=lastWx.daily, [ico,lab]=wmo(dl.weather_code[0]);
   wsum.innerHTML=`<span class="big">${ico}</span><span><b>${lab}</b><br>${Math.round(dl.temperature_2m_max[0])}° / ${Math.round(dl.temperature_2m_min[0])}°</span>`
     +(dl.precipitation_probability_max?`<span>降水確率 最大 <b>${dl.precipitation_probability_max[0]??"-"}%</b></span>`:"")
+    +(()=>{const rh=(h.relative_humidity_2m||[]).filter(v=>v!=null);return rh.length?`<span>湿度 <b>${Math.min(...rh)}〜${Math.max(...rh)}%</b></span>`:"";})()
     +(()=>{const ws=h.wind_speed_10m.filter(v=>v!=null);return ws.length?`<span>風速 最大 <b>${Math.max(...ws).toFixed(1)}</b> m/s</span>`:"";})();
   const loc=curLoc(), st=nearestStation(loc.lat,loc.lon), off=(loc.off||0)*60e3;
   const nowH=new Date(jstNow()).toISOString().slice(0,13);
@@ -457,6 +458,7 @@ function renderWeather(err){
     ${row("時刻",i=>`<b>${Number(h.time[i].slice(11,13))}時</b>`)}
     ${row("天気",i=>`<span class="ico" title="${wmo(h.weather_code[i])[1]}">${wmo(h.weather_code[i])[0]}</span>`)}
     ${row("気温℃",i=>v(h.temperature_2m,i))}
+    ${h.relative_humidity_2m?row("湿度%",i=>v(h.relative_humidity_2m,i)):""}
     ${h.precipitation_probability?row("降水確率%",i=>v(h.precipitation_probability,i)):""}
     ${row("降水mm",i=>v(h.precipitation,i,1))}
     ${row("風向",i=>h.wind_direction_10m[i]==null?"-":`<span class="arrow" style="transform:rotate(${h.wind_direction_10m[i]+180}deg)">↑</span><br><small>${dirName(h.wind_direction_10m[i])}</small>`)}
