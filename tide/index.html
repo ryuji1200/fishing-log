@@ -55,6 +55,19 @@ main{max-width:1200px;margin:0 auto;padding:14px;display:grid;grid-template-colu
 .wsum{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:14px}
 .wsum .big{font-size:30px}
 .note{color:var(--sub);font-size:12px;line-height:1.6}
+/* 釣りおすすめ度 */
+.fs-top{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.fs-num{font-size:40px;font-weight:700;line-height:1}.fs-num small{font-size:14px;font-weight:400;color:var(--sub)}
+.fs-best{font-size:15px;line-height:1.6}.fs-best b{font-size:17px}
+.fs-parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin:12px 0}
+.fs-parts>div{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}
+.fs-parts b{float:right}.fs-parts span{display:block;color:var(--sub);font-size:12px;margin-top:2px}
+.fs-week{display:grid;grid-template-columns:repeat(10,minmax(60px,1fr));gap:6px;overflow-x:auto;padding:2px}
+.fs-week button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 2px;cursor:pointer;font:inherit;font-size:12px;color:var(--ink);line-height:1.45}
+.fs-week button.sel{outline:2px solid #123a5c}.fs-week b{display:block;font-size:20px;line-height:1.3}
+.fs-sel{margin-left:auto;font-size:13px;color:var(--sub);font-weight:400}.fs-sel select{font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:#fff}
+.g4{color:#08704f}.g3{color:#3f7a1f}.g2{color:#a86400}.g1{color:#77808a}
+.tag.g4,.tag.g3{background:#e3f4ec}.tag.g2{background:#fdf1dc}.tag.g1{background:#eef0f2}
 /* calendar */
 .cal-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
 .cal-h button{border:none;background:#eef2f5;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:15px}
@@ -98,6 +111,7 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
         <button id="next">▶</button>
         <button id="todayBtn">今日</button>
         <span id="shio" class="tag"></span>
+        <span id="fsTag" class="tag" hidden></span>
       </div>
       <div class="meta" id="meta"></div>
       <div id="nowBox"></div>
@@ -107,6 +121,16 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
         <label><input type="checkbox" id="anomOn"> 潮位偏差（気圧の吸い上げ効果）を加味する</label>
         <span id="anomInfo"></span>
       </div>
+    </section>
+    <section class="card">
+      <h2 style="display:flex;align-items:center;flex-wrap:wrap;gap:8px">釣りおすすめ度<label class="fs-sel">行く時間帯 <select id="fsBand"></select></label></h2>
+      <div id="fsBox"></div>
+      <div class="fs-week" id="fsWeek"></div>
+      <details class="note" style="margin-top:10px"><summary>点数の決め方</summary>
+        岸からのシーバス釣りを想定した目安です（釣果を保証するものではありません）。100点の内訳は、潮の動き40、風25、時間帯13、雨12、気温10。<br>
+        潮は1時間に25cm以上動くと満点で、上げは下げの85%。風は4m/sまで満点、10m/sで0点。時間帯は夜と日の出・日の入りの前後1時間が満点。気温は12〜28℃が満点。<br>
+        選んだ時間帯の中で、平均点が一番高い3時間をその日の点数にします。風9m/s以上か瞬間14m/s以上は20点まで、雨や雪の時間は、弱くても25点まで、1時間1mm以上なら10点まで、雷の予報は0点です。
+      </details>
     </section>
     <section class="card">
       <h2>天気・風</h2>
@@ -327,7 +351,7 @@ function renderLocs(){
     return `<li><span><b>${esc(l.name)}</b><br><span class="note">${l.lat.toFixed(4)}, ${l.lon.toFixed(4)}<br>潮位: ${st.n}（${st.d.toFixed(1)}km）</span></span>
       <span>補正<input type="number" step="5" value="${l.off||0}" data-off="${esc(l.id)}">分
       <button title="削除" data-del="${esc(l.id)}">✕</button></span></li>`;}).join("");
-  document.querySelectorAll("[data-off]").forEach(i=>i.onchange=()=>{const l=locs.find(x=>x.id===i.dataset.off);l.off=Number(i.value)||0;save("tb_locs",locs);renderTide();});
+  document.querySelectorAll("[data-off]").forEach(i=>i.onchange=()=>{const l=locs.find(x=>x.id===i.dataset.off);l.off=Number(i.value)||0;save("tb_locs",locs);renderTide();renderFish();renderWeek();if(lastWx&&lastWx.hourly)renderWeather();});
   document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{
     if(locs.length<=1) return alert("最後の1地点は削除できません");
     const l=locs.find(x=>x.id===b.dataset.del); if(!confirm(`「${l.name}」を削除しますか？`)) return;
@@ -454,8 +478,10 @@ function renderWeather(err){
   const cols=h.time.map((t,i)=>i);
   const row=(label,f)=>`<tr><th>${label}</th>${cols.map(i=>`<td class="${h.time[i].slice(0,13)===nowH?"cur":""}">${f(i)}</td>`).join("")}</tr>`;
   const v=(a,i,d=0)=>a&&a[i]!=null?a[i].toFixed(d):"-";
+  const fs=hourInputs(lastWx,off,st.k);
   wx.innerHTML=`<table>
     ${row("時刻",i=>`<b>${Number(h.time[i].slice(11,13))}時</b>`)}
+    ${row("おすすめ度",i=>fs[i]&&fs[i].s?`<b class="${fsGrade(Math.round(fs[i].s.v))[1]}">${Math.round(fs[i].s.v)}</b>`:"-")}
     ${row("天気",i=>`<span class="ico" title="${wmo(h.weather_code[i])[1]}">${wmo(h.weather_code[i])[0]}</span>`)}
     ${row("気温℃",i=>v(h.temperature_2m,i))}
     ${h.relative_humidity_2m?row("湿度%",i=>v(h.relative_humidity_2m,i)):""}
@@ -470,6 +496,92 @@ function renderWeather(err){
   note.textContent=(lastWx.archive?"過去の実況解析値（Open-Meteo Archive）":"予報値（Open-Meteo）")+"。矢印は風が吹いていく向き、文字は風が吹いてくる方角。風速 6m/s 以上は橙、10m/s 以上は赤。";
   const cur=wx.querySelector("td.cur"); if(cur) wx.scrollLeft=cur.offsetLeft-120;
 }
+
+/* ---------- 釣りおすすめ度 ---------- */
+const FS_BANDS={night:["夜 18〜24時",18,24],eve:["夕方〜夜 16〜21時",16,21],morning:["朝 4〜9時",4,9],day:["日中 9〜16時",9,16],all:["終日",0,24]};
+let fsBand=LS("tb_band"); if(!FS_BANDS[fsBand]) fsBand="night";
+const clamp01=x=>Math.max(0,Math.min(1,x));
+// o: {rate:cm/時(下げは負), wind, gust, rain:mm, prob:%, code, temp, ms, sr, ss}
+function fishScore(o){
+  if(o.wind==null||o.temp==null) return null;
+  const sp=Math.abs(o.rate), tide=clamp01(sp/25)*(o.rate<0?1:.85);
+  const wind=clamp01((10-o.wind)/6);
+  const rain=clamp01(1-(o.rain||0)/3)*(1-.4*(o.prob||0)/100);
+  const H=3600e3, mid=o.ms+H/2;
+  const time=(mid<o.sr+H||mid>o.ss-H)?1:.4;
+  const temp=o.temp<12?clamp01(.2+o.temp*.8/12):o.temp>28?Math.max(.3,1-(o.temp-28)*.1):1;
+  let v=40*tide+25*wind+13*time+12*rain+10*temp, stop="";
+  if(o.code>=95){v=0;stop="雷の予報";}
+  else if(o.wind>=9||(o.gust||0)>=14){v=Math.min(v,(o.rain||0)>=1?10:20);stop="強風";}
+  else if((o.rain||0)>=1){v=Math.min(v,10);stop="雨";}
+  else if((o.rain||0)>=.1||(o.code>=51&&o.code<=86)){v=Math.min(v,25);stop="小雨";}
+  return {v,stop,p:{tide,wind,rain,time,temp}};
+}
+function hourInputs(w,off,st){       // Open-Meteoの返り値（複数日可）→ 1時間ごとの点数
+  const h=w.hourly, sun={};
+  w.daily.time.forEach((d,i)=>sun[d]=[Date.parse(w.daily.sunrise[i]+":00+09:00"),Date.parse(w.daily.sunset[i]+":00+09:00")]);
+  return h.time.map((t,i)=>{
+    const ms=Date.parse(t+":00+09:00"), date=t.slice(0,10), [sr,ss]=sun[date];
+    const o={ms,sr,ss,rate:tideAt(st,ms+3600e3-off)-tideAt(st,ms-off),wind:h.wind_speed_10m[i],gust:h.wind_gusts_10m[i],
+      rain:h.precipitation[i],prob:h.precipitation_probability?h.precipitation_probability[i]:null,code:h.weather_code[i],temp:h.temperature_2m[i]};
+    return {date,hr:+t.slice(11,13),o,s:fishScore(o)};
+  });
+}
+function bestSlot(hours,date,band,now){  // 時間帯の中で平均点が最高の3時間。今日は過ぎた時間を除く
+  const [,a,b]=FS_BANDS[band];
+  const c=hours.filter(x=>x.date===date&&x.hr>=a&&x.hr<b&&x.s&&x.o.ms+3600e3>now);
+  if(!c.length) return null;
+  const n=Math.min(3,c.length); let best=null;
+  for(let i=0;i+n<=c.length;i++){
+    const g=c.slice(i,i+n), v=g.reduce((s,x)=>s+x.s.v,0)/n;
+    if(!best||v>best.v+1e-9) best={v,g,from:g[0].hr,to:g[n-1].hr+1};
+  }
+  return best;
+}
+const fsGrade=v=>v>=75?["おすすめ","g4"]:v>=60?["まずまず","g3"]:v>=45?["いまいち","g2"]:["見送り","g1"];
+const fsMark=x=>x>=.8?"◎":x>=.55?"○":x>=.3?"△":"×";
+const pastLimit=date=>date===ymd(jstNow())?Date.now():0;
+const fsCache=new Map();
+async function getWeek(loc){
+  const from=ymd(jstNow()), to=ymd(new Date(+jstNow()+9*864e5)), key=`${loc.lat.toFixed(3)},${loc.lon.toFixed(3)},${from}`;
+  const c=fsCache.get(key); if(c&&Date.now()-c.at<30*60e3) return c.data;
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&timezone=Asia%2FTokyo&wind_speed_unit=ms&start_date=${from}&end_date=${to}&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m&daily=sunrise,sunset`);
+  if(!r.ok) throw new Error(r.status);
+  const data=await r.json(); fsCache.set(key,{at:Date.now(),data}); return data;
+}
+function renderFish(){
+  const box=document.getElementById("fsBox"), tag=document.getElementById("fsTag");
+  tag.hidden=true;
+  if(!lastWx){box.textContent="読み込み中…";return;}
+  if(!lastWx.hourly){box.textContent="天気予報の範囲外なので、点数は出せません。";return;}
+  const loc=curLoc(), b=bestSlot(hourInputs(lastWx,(loc.off||0)*60e3,nearestStation(loc.lat,loc.lon).k),selDate,fsBand,pastLimit(selDate));
+  if(!b){box.textContent=selDate===ymd(jstNow())?"今日のこの時間帯は終わりました。":"この日の天気データがないため、点数は出せません。";return;}
+  const v=Math.round(b.v), [lab,cls]=fsGrade(v), avg=f=>b.g.reduce((s,x)=>s+f(x),0)/b.g.length, P=k=>avg(x=>x.s.p[k]);
+  const stop=[...new Set(b.g.map(x=>x.s.stop).filter(Boolean))].join("・");
+  const down=b.g.filter(x=>x.o.rate<0).length, dir=down===b.g.length?"下げ潮":down===0?"上げ潮":"潮が切り替わる";
+  const max=f=>Math.max(...b.g.map(f)), rain=b.g.reduce((s,x)=>s+(x.o.rain||0),0), dark=b.g.every(x=>x.s.p.time===1);
+  const prob=b.g.some(x=>x.o.prob!=null)?`（確率${max(x=>x.o.prob||0)}%）`:"";
+  const ps=[["潮","tide",`${dir} 1時間に${Math.round(avg(x=>Math.abs(x.o.rate)))}cm`],["風","wind",`最大${max(x=>x.o.wind).toFixed(1)}m/s 瞬間${max(x=>x.o.gust||0).toFixed(1)}`],
+    ["雨","rain",`${rain.toFixed(1)}mm${prob}`],["気温","temp",`平均${Math.round(avg(x=>x.o.temp))}℃`],["時間帯","time",dark?"夜か朝夕":"明るい時間を含む"]];
+  tag.hidden=false; tag.className="tag "+cls; tag.textContent=`釣り ${v}点 ${lab}`;
+  box.innerHTML=`<div class="fs-top"><div class="fs-num ${cls}">${v}<small> / 100</small></div>
+    <div class="fs-best"><b class="${cls}">${lab}</b>${stop?` <span class="err">${stop}に注意</span>`:""}<br>一番良いのは <b>${b.from}〜${b.to}時</b></div></div>
+    <div class="fs-parts">${ps.map(([n,k,s])=>`<div>${n}<b>${fsMark(P(k))}</b><span>${s}</span></div>`).join("")}</div>`;
+}
+let fsSeq=0;
+async function renderWeek(){
+  const el=document.getElementById("fsWeek"), seq=++fsSeq, loc=curLoc();
+  let w; try{ w=await getWeek(loc); }catch(e){ if(seq===fsSeq) el.innerHTML='<span class="note" style="grid-column:1/-1">10日分の点数を取得できませんでした。</span>'; return; }
+  if(seq!==fsSeq) return;
+  const hs=hourInputs(w,(loc.off||0)*60e3,nearestStation(loc.lat,loc.lon).k);
+  el.innerHTML=w.daily.time.map(d=>{
+    const b=bestSlot(hs,d,fsBand,pastLimit(d)), v=b&&Math.round(b.v), wd=new Date(d+"T00:00:00Z").getUTCDay();
+    return `<button data-d="${d}" class="${d===selDate?"sel":""}">${+d.slice(5,7)}/${+d.slice(8)}（${WEEK[wd]}）<b class="${b?fsGrade(v)[1]:"g1"}">${b?v:"–"}</b>${b?`${b.from}〜${b.to}時`:"終了"}</button>`;}).join("");
+  el.querySelectorAll("button").forEach(x=>x.onclick=()=>setDate(x.dataset.d));
+}
+const fsBandEl=document.getElementById("fsBand");
+fsBandEl.innerHTML=Object.entries(FS_BANDS).map(([k,[n]])=>`<option value="${k}">${n}</option>`).join(""); fsBandEl.value=fsBand;
+fsBandEl.onchange=()=>{fsBand=fsBandEl.value;save("tb_band",fsBand);renderFish();renderWeek();};
 
 function renderCal(){
   const [y,m]=calMonth.split("-").map(Number);
@@ -488,10 +600,10 @@ function renderCal(){
 
 let reqSeq=0;
 async function renderAll(){
-  renderLocs(); renderCal(); lastWx=null; renderTide(); renderWeather();
+  renderLocs(); renderCal(); lastWx=null; renderTide(); renderWeather(); renderFish(); renderWeek();
   const seq=++reqSeq;
-  try{ const w=await getWeather(curLoc(),selDate); if(seq!==reqSeq) return; lastWx=w; renderTide(); renderWeather(); }
-  catch(e){ if(seq===reqSeq) renderWeather(e.message); }
+  try{ const w=await getWeather(curLoc(),selDate); if(seq!==reqSeq) return; lastWx=w; renderTide(); renderWeather(); renderFish(); }
+  catch(e){ if(seq===reqSeq){ renderWeather(e.message); document.getElementById("fsBox").textContent="天気を取得できないため、点数は出せません。"; } }
 }
 function setDate(ds){ selDate=ds; calMonth=ds.slice(0,7); renderAll(); }
 function shiftDate(n){ const d=new Date(Date.parse(selDate)+n*864e5); setDate(ymd(d)); }
@@ -544,7 +656,7 @@ document.getElementById("addLoc").onclick=()=>{
 document.getElementById("openMap").onclick=openMap;
 
 /* 1分ごとに「いま」だけ再描画（外部APIは叩かない） */
-setInterval(()=>{ if(selDate===ymd(jstNow())) renderTide(); },60e3);
+setInterval(()=>{ if(selDate===ymd(jstNow())){ renderTide(); if(lastWx) renderFish(); } },60e3);
 let rzT=0, lastW=innerWidth; addEventListener("resize",()=>{ if(innerWidth===lastW) return; lastW=innerWidth; clearTimeout(rzT); rzT=setTimeout(renderTide,150); });
 renderAll();
 </script>
