@@ -95,7 +95,33 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
 .btn.sec{background:#eef2f5;color:var(--ink)}
 .btn:disabled{opacity:.4;cursor:default}
 .err{color:var(--hi)}
+.rec-btn{margin-left:auto}
+.far{color:var(--hi);font-weight:700}
+/* 釣果ノートの「潮」タブに埋め込んだとき（?embed=1）の暗い配色 */
+html.embed{color-scheme:dark;--bg:#071a2e;--card:#0f3050;--ink:#e8f1f8;--sub:#9fc0db;--line:#1d4d77;--sea:#7fd8ff;--hi:#ff8f7f;--lo:#6cc4ff;--acc:#2bd9a8;--warn:#ffb35c}
+.embed body>header{background:#071a2e;border-bottom:1px solid var(--line)}
+.embed body>header h1{display:none}
+.embed .locs button.on{background:#36c2ff;border-color:#36c2ff;color:#04263b}
+.embed .daybar button:not(.btn),.embed .fs-week button,.embed .fs-sel select,.embed .cal-h button,.embed .btn.sec,.embed input[type=number],.embed input[type=text]{background:#0b2540;color:var(--ink);border:1px solid var(--line)}
+.embed .btn:not(.sec){background:#36c2ff;color:#04263b;font-weight:700}
+.embed .tag{background:#36c2ff33}.embed .tag.big{background:#ff5d6c33}
+.embed .now{background:#0b3a45;border-color:#1f6f6a}
+.embed .wx th{background:var(--card)}.embed .wx td{border-left-color:#1d4d7788}.embed .wx td.cur{background:#ffd16633}
+.embed .ws1{color:var(--ink)}
+.embed .fs-week button.sel{outline-color:#36c2ff}
+.embed .g4{color:#4be3b5}.embed .g3{color:#a5dd78}.embed .g2{color:#ffc266}.embed .g1{color:#a9b8c6}
+.embed .tag.g4,.embed .tag.g3{background:#2bd9a82b}.embed .tag.g2{background:#ffd1662b}.embed .tag.g1{background:#9fc0db2b}
+.embed .cal .d:hover{background:#12395f}.embed .cal .d.sel{background:#36c2ff;color:#04263b}.embed .cal .d.sel small{color:#04263b}
+.embed .cal .sun{color:#ff9a9a}.embed .cal .sat{color:#8fc1ff}
+.embed .cal .d.sel.sun,.embed .cal .d.sel.sat{color:#04263b}
+.embed a{color:#7fd8ff}
+.embed dialog{background:var(--card);color:var(--ink)}
 </style>
+<script>
+// 釣果ノートの中で開かれたときだけ、暗い配色と「記録する」ボタンを有効にする
+const EMBED = window.parent!==window && new URLSearchParams(location.search).has("embed");
+if(EMBED) document.documentElement.classList.add("embed");
+</script>
 </head>
 <body>
 <header>
@@ -112,6 +138,7 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
         <button id="todayBtn">今日</button>
         <span id="shio" class="tag"></span>
         <span id="fsTag" class="tag" hidden></span>
+        <button id="recBtn" class="btn rec-btn" hidden></button>
       </div>
       <div class="meta" id="meta"></div>
       <div id="nowBox"></div>
@@ -299,7 +326,8 @@ function nearestStation(lat,lon){
   for(const [k,[n,a,b]] of Object.entries(STATIONS)){const d=dist(lat,lon,a,b); if(!best||d<best.d) best={k,n,d};}
   return best;
 }
-const curLoc = () => locs.find(l=>l.id===curId) || locs[0];
+let tempLoc = null;   // 釣果ノートの履歴から開いた場所（地点リストには保存しない）
+const curLoc = () => tempLoc || locs.find(l=>l.id===curId) || locs[0];
 
 /* ---------- 天気取得（キャッシュ付き・自動連打しない） ---------- */
 const wxCache = new Map();
@@ -342,9 +370,10 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 let lastWx=null;
 function renderLocs(){
   document.getElementById("locs").innerHTML =
-    locs.map(l=>`<button data-id="${esc(l.id)}" class="${l.id===curId?"on":""}">${esc(l.name)}</button>`).join("")
+    (tempLoc?`<button class="on">📖 ${esc(tempLoc.name)}</button>`:"")
+    + locs.map(l=>`<button data-id="${esc(l.id)}" class="${!tempLoc&&l.id===curId?"on":""}">${esc(l.name)}</button>`).join("")
     + `<button class="add" id="addBtn">＋地点</button>`;
-  document.querySelectorAll("#locs button[data-id]").forEach(b=>b.onclick=()=>{curId=b.dataset.id;save("tb_cur",curId);renderAll();});
+  document.querySelectorAll("#locs button[data-id]").forEach(b=>b.onclick=()=>{tempLoc=null;curId=b.dataset.id;save("tb_cur",curId);renderAll();});
   document.getElementById("addBtn").onclick=openMap;
   document.getElementById("loclist").innerHTML = locs.map(l=>{
     const st=nearestStation(l.lat,l.lon);
@@ -355,7 +384,7 @@ function renderLocs(){
   document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{
     if(locs.length<=1) return alert("最後の1地点は削除できません");
     const l=locs.find(x=>x.id===b.dataset.del); if(!confirm(`「${l.name}」を削除しますか？`)) return;
-    locs=locs.filter(x=>x!==l); if(curId===l.id) curId=locs[0].id; save("tb_locs",locs); save("tb_cur",curId); renderAll();});
+    locs=locs.filter(x=>x!==l); if(curId===l.id) curId=locs[0].id; tempLoc=null; save("tb_locs",locs); save("tb_cur",curId); renderAll();});
 }
 
 function anomalyAt(ms){            // cm（気圧の吸い上げ効果）。データがない時は null
@@ -367,6 +396,9 @@ function anomalyAt(ms){            // cm（気圧の吸い上げ効果）。デ�
   return 1013-(a+(b-a)*f);
 }
 
+const C = EMBED
+  ? {night:"#0a2440",grid:"#1d4d77",axis:"#9fc0db",area:"#36c2ff",line:"#5cc0ff",warn:"#ffb35c",hi:"#ff8f7f",now:"#2bd9a8",ink:"#e8f1f8"}
+  : {night:"#eef1f6",grid:"#e6eaee",axis:"#8a96a3",area:"#9cc7ea",line:"#1f6fb2",warn:"#c77700",hi:"#d8452f",now:"#0b8a6a",ink:"#33414f"};
 function renderTide(){
   const loc=curLoc(), st=nearestStation(loc.lat,loc.lon), off=(loc.off||0)*60e3;
   const t0=dayStartMs(selDate), t1=t0+864e5;
@@ -378,7 +410,11 @@ function renderTide(){
   const shioEl=document.getElementById("shio"); shioEl.textContent=sh.name; shioEl.className="tag"+(sh.name==="大潮"?" big":"");
   let meta=`<span>📍 ${esc(loc.name)}</span><span>潮位観測点: ${st.n}（${st.d.toFixed(1)}km）${loc.off?` 補正${loc.off>0?"+":""}${loc.off}分`:""}</span><span>月齢 ${sh.age.toFixed(1)}</span>`;
   if(lastWx&&lastWx.daily&&lastWx.daily.sunrise) meta+=`<span>🌅 ${lastWx.daily.sunrise[0].slice(11)} / 🌇 ${lastWx.daily.sunset[0].slice(11)}</span>`;
+  if(st.d>60) meta+=`<span class="far">⚠️ 観測点から遠いので、潮位と時刻は参考程度です</span>`;
   document.getElementById("meta").innerHTML=meta;
+  const rb=document.getElementById("recBtn");
+  rb.hidden=!EMBED||selDate>ymd(jstNow());   // これからの日は記録できない
+  rb.textContent=`📝 ${m}/${d}の釣果を記録`;
 
   const exAll=findExtrema(st.k,t0-864e5,t1+864e5,off);
   const ex=exAll.filter(e=>e.t>=t0&&e.t<t1);
@@ -418,38 +454,38 @@ function renderTide(){
   // 夜間の網掛け
   if(lastWx&&lastWx.daily&&lastWx.daily.sunrise){
     const sr=Date.parse(lastWx.daily.sunrise[0]+":00+09:00"), ss=Date.parse(lastWx.daily.sunset[0]+":00+09:00");
-    svg+=`<rect x="${L}" y="${T}" width="${X(sr)-L}" height="${H-T-B}" fill="#eef1f6"/><rect x="${X(ss)}" y="${T}" width="${W-R-X(ss)}" height="${H-T-B}" fill="#eef1f6"/>`;
+    svg+=`<rect x="${L}" y="${T}" width="${X(sr)-L}" height="${H-T-B}" fill="${C.night}"/><rect x="${X(ss)}" y="${T}" width="${W-R-X(ss)}" height="${H-T-B}" fill="${C.night}"/>`;
   }
-  for(let v=ymin;v<=ymax;v+=20) svg+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e6eaee"/><text x="${L-6}" y="${Y(v)+4}" font-size="11" text-anchor="end" fill="#8a96a3">${v}</text>`;
-  for(let hr=0;hr<=24;hr+=3) svg+=`<line x1="${X(t0+hr*3600e3)}" x2="${X(t0+hr*3600e3)}" y1="${T}" y2="${H-B}" stroke="#e6eaee"/><text x="${X(t0+hr*3600e3)}" y="${H-10}" font-size="11" text-anchor="middle" fill="#8a96a3">${hr}時</text>`;
+  for(let v=ymin;v<=ymax;v+=20) svg+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grid}"/><text x="${L-6}" y="${Y(v)+4}" font-size="11" text-anchor="end" fill="${C.axis}">${v}</text>`;
+  for(let hr=0;hr<=24;hr+=3) svg+=`<line x1="${X(t0+hr*3600e3)}" x2="${X(t0+hr*3600e3)}" y1="${T}" y2="${H-B}" stroke="${C.grid}"/><text x="${X(t0+hr*3600e3)}" y="${H-10}" font-size="11" text-anchor="middle" fill="${C.axis}">${hr}時</text>`;
   const path=pts.map((p,i)=>`${i?"L":"M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
-  svg+=`<path d="${path} L${X(t1)},${H-B} L${L},${H-B}Z" fill="#9cc7ea" opacity=".35"/>`;
-  svg+=`<path d="${path}" fill="none" stroke="#1f6fb2" stroke-width="2.2"/>`;
+  svg+=`<path d="${path} L${X(t1)},${H-B} L${L},${H-B}Z" fill="${C.area}" opacity=".35"/>`;
+  svg+=`<path d="${path}" fill="none" stroke="${C.line}" stroke-width="2.2"/>`;
   if(ptsA.length>1){
     const pa=ptsA.map((p,i)=>`${i?"L":"M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
-    svg+=`<path d="${pa}" fill="none" stroke="#c77700" stroke-width="1.8" stroke-dasharray="5 4"/>`;
+    svg+=`<path d="${pa}" fill="none" stroke="${C.warn}" stroke-width="1.8" stroke-dasharray="5 4"/>`;
   }
-  ex.forEach(e=>{const c=e.type==="H"?"#d8452f":"#1f6fb2";
+  ex.forEach(e=>{const c=e.type==="H"?C.hi:C.line;
     svg+=`<circle cx="${X(e.t)}" cy="${Y(e.h)}" r="4" fill="${c}"/><text x="${X(e.t)}" y="${Y(e.h)+(e.type==="H"?-9:18)}" font-size="12" font-weight="700" text-anchor="middle" fill="${c}">${hm(e.t)} ${Math.round(e.h)}</text>`;});
   if(now>=t0&&now<t1){const h=tide(now);
-    svg+=`<line x1="${X(now)}" x2="${X(now)}" y1="${T}" y2="${H-B}" stroke="#0b8a6a" stroke-width="1.5"/>
-      <circle cx="${X(now)}" cy="${Y(h)}" r="7" fill="#0b8a6a" stroke="#fff" stroke-width="2"/>
-      <text x="${X(now)+(X(now)>W-90?-10:10)}" y="${T+12}" font-size="12" font-weight="700" fill="#0b8a6a" text-anchor="${X(now)>W-90?"end":"start"}">いま ${hm(now)}</text>`;}
-  if(ptsA.length>1) svg+=`<text x="${W-R}" y="${T+12}" font-size="11" text-anchor="end" fill="#c77700">--- 偏差込み</text>`;
+    svg+=`<line x1="${X(now)}" x2="${X(now)}" y1="${T}" y2="${H-B}" stroke="${C.now}" stroke-width="1.5"/>
+      <circle cx="${X(now)}" cy="${Y(h)}" r="7" fill="${C.now}" stroke="#fff" stroke-width="2"/>
+      <text x="${X(now)+(X(now)>W-90?-10:10)}" y="${T+12}" font-size="12" font-weight="700" fill="${C.now}" text-anchor="${X(now)>W-90?"end":"start"}">いま ${hm(now)}</text>`;}
+  if(ptsA.length>1) svg+=`<text x="${W-R}" y="${T+12}" font-size="11" text-anchor="end" fill="${C.warn}">--- 偏差込み</text>`;
   // 3時間ごとの天気・風（予報がある日のみ）
   let VH=H;
   const hw=lastWx&&lastWx.hourly&&lastWx.hourly.time?lastWx.hourly:null;
   if(hw){
     VH=H+58;
-    svg+=`<line x1="${L}" x2="${W-R}" y1="${H+2}" y2="${H+2}" stroke="#e6eaee"/>`;
+    svg+=`<line x1="${L}" x2="${W-R}" y1="${H+2}" y2="${H+2}" stroke="${C.grid}"/>`;
     for(let hr=0;hr<24;hr+=3){
       const x=X(t0+hr*3600e3), code=hw.weather_code[hr], dir=hw.wind_direction_10m[hr], sp=hw.wind_speed_10m[hr];
-      const col=sp==null?"#999":sp>=10?"#d8452f":sp>=6?"#c77700":"#33414f";
+      const col=sp==null?"#999":sp>=10?C.hi:sp>=6?C.warn:C.ink;
       if(code!=null) svg+=`<text x="${x}" y="${H+22}" font-size="17" text-anchor="middle"><title>${wmo(code)[1]}</title>${wmo(code)[0]}</text>`;
       if(dir!=null&&sp!=null){
         svg+=`<g transform="translate(${x-13},${H+37}) rotate(${dir+180})"><path d="M0,-7 L4.5,4 L0,1.5 L-4.5,4Z" fill="${col}"/></g>`;
         svg+=`<text x="${x-5}" y="${H+41}" font-size="12" font-weight="700" fill="${col}">${sp.toFixed(1)}</text>`;
-        svg+=`<text x="${x}" y="${H+55}" font-size="10" text-anchor="middle" fill="#8a96a3">${dirName(dir)}</text>`;
+        svg+=`<text x="${x}" y="${H+55}" font-size="10" text-anchor="middle" fill="${C.axis}">${dirName(dir)}</text>`;
       }
     }
   }
@@ -598,8 +634,9 @@ function renderCal(){
   cal.querySelectorAll("[data-d]").forEach(e=>e.onclick=()=>setDate(e.dataset.d));
 }
 
-let reqSeq=0;
+let reqSeq=0, lastAll=0;
 async function renderAll(){
+  lastAll=Date.now();
   renderLocs(); renderCal(); lastWx=null; renderTide(); renderWeather(); renderFish(); renderWeek();
   const seq=++reqSeq;
   try{ const w=await getWeather(curLoc(),selDate); if(seq!==reqSeq) return; lastWx=w; renderTide(); renderWeather(); renderFish(); }
@@ -616,7 +653,7 @@ document.getElementById("cNext").onclick=()=>{const [y,m]=calMonth.split("-").ma
 const anomBox=document.getElementById("anomOn"); anomBox.checked=anomOn;
 anomBox.onchange=()=>{anomOn=anomBox.checked;save("tb_anom",anomOn);renderTide();};
 document.getElementById("resetLocs").onclick=()=>{ if(!confirm("地点を初期状態（浦安橋・葛西橋・旧江戸川河口）に戻しますか？")) return;
-  locs=DEFAULT_LOCS.map(o=>({...o})); curId=locs[0].id; save("tb_locs",locs); save("tb_cur",curId); renderAll(); };
+  locs=DEFAULT_LOCS.map(o=>({...o})); curId=locs[0].id; tempLoc=null; save("tb_locs",locs); save("tb_cur",curId); renderAll(); };
 
 /* ---------- 地図で地点追加 ---------- */
 let map=null, pickMarker=null, picked=null;
@@ -648,7 +685,7 @@ document.getElementById("addLoc").onclick=()=>{
   if(!picked) return;
   const name=document.getElementById("newName").value.trim()||`地点${locs.length+1}`;
   const l={id:"p"+Date.now(),name,lat:+picked.lat.toFixed(5),lon:+picked.lng.toFixed(5),off:0};
-  locs.push(l); curId=l.id; save("tb_locs",locs); save("tb_cur",curId);
+  locs.push(l); curId=l.id; tempLoc=null; save("tb_locs",locs); save("tb_cur",curId);
   document.getElementById("newName").value=""; document.getElementById("addLoc").disabled=true;
   if(pickMarker){map.removeLayer(pickMarker);pickMarker=null;} picked=null;
   document.getElementById("dlg").close(); renderAll();
@@ -658,6 +695,29 @@ document.getElementById("openMap").onclick=openMap;
 /* 1分ごとに「いま」だけ再描画（外部APIは叩かない） */
 setInterval(()=>{ if(selDate===ymd(jstNow())){ renderTide(); if(lastWx) renderFish(); } },60e3);
 let rzT=0, lastW=innerWidth; addEventListener("resize",()=>{ if(innerWidth===lastW) return; lastW=innerWidth; clearTimeout(rzT); rzT=setTimeout(renderTide,150); });
+
+/* ---------- 釣果ノートとの連携（埋め込み時のみ） ----------
+   釣果の保存データには触らない。日付と地点を渡し合うだけ。 */
+if(EMBED){
+  const ORG = location.origin==="null" ? "*" : location.origin;
+  const tell = m => parent.postMessage(m, ORG);
+  document.getElementById("recBtn").onclick=()=>{ const l=curLoc(); tell({type:"tide-record",date:selDate,name:l.name,lat:l.lat,lon:l.lon}); };
+  let today=ymd(jstNow());
+  addEventListener("message",e=>{
+    if(e.source!==parent || !e.data) return;
+    const m=e.data;
+    if(m.type==="tide-open"){          // 履歴から：その釣行の日付と場所を開く
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(m.date||"")) return;
+      tempLoc = Number.isFinite(m.lat)&&Number.isFinite(m.lon) ? {id:"_rec",name:String(m.name||"記録の場所"),lat:m.lat,lon:m.lon,off:0} : null;
+      setDate(m.date); scrollTo(0,0);
+    }else if(m.type==="tide-show"){    // タブを開き直した：古くなっていたら取り直す
+      const t=ymd(jstNow()), wasToday=selDate===today;
+      if(t!==today){ today=t; if(wasToday) return setDate(t); }
+      if(Date.now()-lastAll>30*60e3) renderAll(); else renderTide();
+    }
+  });
+  tell({type:"tide-ready"});
+}
 renderAll();
 </script>
 </body>

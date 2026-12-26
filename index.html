@@ -81,7 +81,7 @@
   .edit-banner{display:flex; align-items:center; justify-content:space-between; gap:10px; background:#ffd16622; border:1px solid #ffd16677; color:var(--gold); border-radius:12px; padding:10px 14px; margin-bottom:12px; font-size:13px; font-weight:700;}
   .edit-banner button{background:transparent; border:1px solid #ffd16677; color:var(--gold); border-radius:8px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer; font-family:inherit;}
   .fish-item .name{flex:2;}
-  .fish-item .size{flex:1;}
+  .fish-item .size, .fish-item .cnt{flex:1; min-width:0;}
   .fish-item .del{flex:0 0 auto; width:38px; background:transparent; border:1px solid var(--line); color:var(--danger); border-radius:9px; font-size:18px; padding:8px 0; align-self:stretch;}
   .photo-wrap{flex:0 0 auto; width:54px; height:54px; position:relative;}
   .photo-btn{display:flex; width:100%; height:100%; border-radius:10px; border:1px dashed var(--line); background:var(--bg2);
@@ -104,7 +104,7 @@
   .loc-map{margin-top:8px; height:190px; border-radius:10px; overflow:hidden; border:1px solid var(--line);}
   .loc-map iframe{width:100%; height:100%; border:0; display:block;}
   .map-link{display:inline-block; margin-top:6px; font-size:12px; color:var(--accent); text-decoration:none;}
-  .rec .loc .map-btn{color:var(--accent); cursor:pointer; text-decoration:underline; font-size:12px; margin-left:6px; white-space:nowrap;}
+  .rec .loc .map-btn, .rec .loc .tide-link{color:var(--accent); cursor:pointer; text-decoration:underline; font-size:12px; margin-left:6px; white-space:nowrap;}
   .chips{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;}
   .chip{font-size:12px; padding:5px 10px; border-radius:16px; background:var(--bg2); border:1px solid var(--line); color:var(--sub); cursor:pointer;}
   .chip:active{background:var(--card2);}
@@ -119,6 +119,8 @@
   .tabbar button.on{color:var(--accent);}
   .view{display:none;}
   .view.on{display:block;}
+  #view-tide.on{position:fixed; left:0; right:0; top:0; bottom:0; z-index:10; background:var(--bg);}
+  #view-tide iframe{width:100%; height:100%; border:0; display:block;}
   .rec{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px;}
   .rec .top{display:flex; justify-content:space-between; align-items:center; gap:8px;}
   .rec .dt{font-weight:700; font-size:15px;}
@@ -185,7 +187,7 @@
     </span>
   </div>
   <!-- ========== 記録タブ ========== -->
-  <section id="view-log" class="view on">
+  <section id="view-log" class="view">
     <div id="edit-banner" class="edit-banner" style="display:none;">
       <span>✏️ 釣行記録を編集中です</span>
       <button id="cancel-edit" type="button">編集をやめる</button>
@@ -244,6 +246,7 @@
     <div class="card">
       <p class="sec-title">🐟 釣れた魚</p>
       <div class="note" style="margin-top:0; margin-bottom:10px;">📍 写真は「ファイル」→「ギャラリー」から選ぶと位置情報が残ります（「写真」や「最近」から選ぶとAndroidが位置情報を消します）</div>
+      <div class="note" style="margin-top:0; margin-bottom:10px;">🚤 写真がなくても、「魚種」と「本数」だけでまとめて記録できます（本数が空欄なら1本）</div>
       <div id="fish-list"></div>
       <button class="btn ghost sm" id="add-fish" style="width:100%; margin-top:2px;">＋ 魚を追加</button>
     </div>
@@ -297,6 +300,9 @@
     </div>
   </section>
 
+  <!-- ========== 潮タブ（潮汐・天気ボード tide/index.html を埋め込む） ========== -->
+  <section id="view-tide" class="view on"><iframe id="tide-frame" title="潮汐・天気ボード"></iframe></section>
+
   <!-- ========== 設定タブ ========== -->
   <section id="view-settings" class="view">
     <div class="card">
@@ -347,7 +353,8 @@
 </main>
 
 <nav class="tabbar">
-  <button data-view="log" class="on"><span class="ic">📝</span>記録</button>
+  <button data-view="tide" class="on"><span class="ic">🌊</span>潮</button>
+  <button data-view="log"><span class="ic">📝</span>記録</button>
   <button data-view="history"><span class="ic">📚</span>履歴</button>
   <button data-view="stats"><span class="ic">📊</span>分析</button>
   <button data-view="settings"><span class="ic">⚙️</span>設定</button>
@@ -462,11 +469,11 @@ async function updateBackupBanner(){
   let lastChg=lsNum(LAST_CHANGE_KEY);
   if(!lastChg && n){ lastChg=now; lsSet(LAST_CHANGE_KEY, now); } // この機能より前からある記録は「未書き出し」として扱う
   const due = lastExp ? (now-lastExp > 30*DAY_MS) : n>=3;
-  if(!n || lastChg<=lastExp || !due || now<lsNum(BACKUP_SNOOZE_KEY)){ b.style.display="none"; return; }
+  if(!n || lastChg<=lastExp || !due || now<lsNum(BACKUP_SNOOZE_KEY)){ b.style.display="none"; layoutTideBoard(); return; }
   el("backup-banner-text").textContent = lastExp
     ? `💾 最後の書き出しから${Math.floor((now-lastExp)/DAY_MS)}日たちました。記録はこの端末の中にしかありません。`
     : `💾 まだ一度も書き出していません（記録${n}件）。記録はこの端末の中にしかありません。`;
-  b.style.display="flex";
+  b.style.display="flex"; layoutTideBoard();
 }
 // ブラウザが容量不足のときに勝手にデータを消さないよう保護を依頼（許可されるかはブラウザ次第）
 function requestPersist(){ try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{}); }catch(e){} }
@@ -844,11 +851,12 @@ let photoDateLocked=false, photoLocLocked=false;
 let editingId=null, editingCreatedAt=null;
 // 釣り場の座標（地図ピン・天気用）。出どころ: "photo"=写真のGPS / "gps"=現在地 / "place"=場所名から求めた目安
 let formLat=null, formLon=null, formGeoSrc=null;
+let boardPinName=null; // 潮タブの地点から立てたピンなら、その地点名（場所名を変えたらピンも外す。写真の位置があればそちらを使う）
 const isExactGeo=src=>src==="photo"||src==="gps";
 
 // 釣り場の地図（ピン付き）を場所カードに表示
 function showLocMap(lat,lon,src){
-  formLat=lat; formLon=lon; formGeoSrc=src||"photo";
+  formLat=lat; formLon=lon; formGeoSrc=src||"photo"; boardPinName=null;
   const dLon=0.012, dLat=0.009;
   const url=`https://www.openstreetmap.org/export/embed.html?bbox=${lon-dLon}%2C${lat-dLat}%2C${lon+dLon}%2C${lat+dLat}&marker=${lat}%2C${lon}`;
   const fr=el("loc-map-frame");
@@ -864,7 +872,7 @@ function showLocMap(lat,lon,src){
   refreshWx();
 }
 function hideLocMap(){
-  formLat=null; formLon=null; formGeoSrc=null;
+  formLat=null; formLon=null; formGeoSrc=null; boardPinName=null;
   el("loc-map").style.display="none"; el("loc-map-frame").src="";
   el("loc-map-note").style.display="none";
   el("loc-map-link").style.display="none"; el("loc-map-link").href="#";
@@ -1230,7 +1238,7 @@ function renderTide(tide){
 }
 
 /* ===================== フォーム操作 ===================== */
-function addFishRow(name="",size="",photo="",tmin=null){
+function addFishRow(name="",size="",photo="",tmin=null,count=""){
   const row=document.createElement("div"); row.className="fish-item";
   if(tmin!=null) row.dataset.tmin=tmin;
   // 入力は label の内側に直接置く（暗黙の関連付け）＋ display:none を避ける＝モバイルで確実にタップで開く
@@ -1242,7 +1250,10 @@ function addFishRow(name="",size="",photo="",tmin=null){
     <div class="fields">
       <div class="frow">
         <input class="name" placeholder="魚種" value="${esc(name)}">
+      </div>
+      <div class="frow">
         <input class="size" placeholder="サイズcm" inputmode="decimal" value="${esc(size)}">
+        <input class="cnt" placeholder="本数" inputmode="numeric" aria-label="本数" value="${esc(count)}">
       </div>
       <div class="exif-hint"></div>
     </div>
@@ -1258,6 +1269,10 @@ function addFishRow(name="",size="",photo="",tmin=null){
     else    { wrap.classList.remove("has"); content.textContent="📷"; hint.className="exif-hint"; hint.innerHTML=""; }
   }
   setPhoto(photo);
+  // まとめて記録するとき（2本以上）のサイズは、いちばん大きい魚のもの
+  const cntIn=row.querySelector(".cnt"), sizeIn=row.querySelector(".size");
+  const onCnt=()=>{ sizeIn.placeholder = parseCount(cntIn.value)>1 ? "最大サイズcm" : "サイズcm"; };
+  cntIn.addEventListener("input", onCnt); onCnt();
   // ファイル選択は label[for] のネイティブ挙動で開く（JSの.click()を使わない＝モバイルChromeで確実）
   // 写真ファイルを処理（撮影日時・GPSを読み、圧縮して保存）
   async function handleFile(inputEl){
@@ -1298,7 +1313,7 @@ function addFishRow(name="",size="",photo="",tmin=null){
       const lockedLoc = userEditedLoc || photoLocLocked;
       if(lockedLoc){
         // 場所名は手入力を尊重する。正確なピンがまだ無ければ、地図・潮汐・天気は写真の位置で出す
-        if(!isExactGeo(formGeoSrc)){
+        if(!isExactGeo(formGeoSrc) || boardPinName!=null){
           showLocMap(meta.lat, meta.lon, "photo");
           refreshTide({lat:meta.lat, lon:meta.lon});
           msgs.push("📍 写真の位置を地図と潮汐に使いました");
@@ -1383,7 +1398,12 @@ function getFish(){
     const size=r.querySelector(".size").value.trim();
     const photo=r.querySelector(".photo-btn").dataset.photo||"";
     const tmin=rowTmin(r); // 釣れた時刻(分)
-    if(name||size||photo) out.push({name,size,photo,t:tmin});
+    const cntText=r.querySelector(".cnt").value.trim(), n=parseCount(cntText);
+    if(name||size||photo||cntText){
+      const f={name,size,photo,t:tmin};
+      if(n>1 || (cntText && !name && !size && !photo)) f.count=String(n); // 1本のときは項目を付けない（以前の記録と同じ形）
+      out.push(f);
+    }
   });
   return out;
 }
@@ -1607,7 +1627,10 @@ function photoURL(p){ // BlobならObjectURL、文字列(dataURL)ならそのま
 
 // 絞り込み（履歴タブ）
 const histFilter={sp:"", loc:"", per:""};
-const isFish=f=>!!(f && (f.name||f.size||f.photo));
+const isFish=f=>!!(f && (f.name||f.size||f.photo||f.count));
+// 本数。入っていない記録は1本（1行＝1匹）として数える
+function parseCount(v){ const m=String(v==null?"":v).normalize("NFKC").match(/\d+/); return m ? Math.max(1, parseInt(m[0],10)) : 1; }
+const fishN=f=>parseCount(f && f.count);
 const fishName=f=>String((f&&f.name)||"").trim();
 function setOptions(sel, opts, cur){ // opts: [[value,label],...]。選択中の値が無くなっていたら先頭に戻す
   sel.innerHTML=opts.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join("");
@@ -1647,7 +1670,7 @@ async function renderHistory(){
   let fishCnt=0; const species=new Set();
   recs.forEach(r=>r.fish.forEach(f=>{
     if(!isFish(f) || (histFilter.sp && fishName(f)!==histFilter.sp)) return;
-    fishCnt++; if(fishName(f)) species.add(fishName(f));
+    fishCnt+=fishN(f); if(fishName(f)) species.add(fishName(f));
   }));
   el("st-trips").textContent=recs.length;
   el("st-fish").textContent=fishCnt;
@@ -1659,7 +1682,7 @@ async function renderHistory(){
   recs.forEach(r=>{
     const div=document.createElement("div"); div.className="rec";
     const fishHtml=r.fish.length
-      ? r.fish.map(f=>{ const u=photoURL(f.photo); return `<div class="fishline"><span class="fname">${esc(f.name||"魚")}</span>${f.size?` ${esc(f.size)}cm`:""}${u?`<div class="fish-photos"><img src="${u}" class="zoom" alt="釣果写真"></div>`:""}</div>`; }).join("")
+      ? r.fish.map(f=>{ const u=photoURL(f.photo); return `<div class="fishline"><span class="fname">${esc(f.name||"魚")}</span>${fishN(f)>1?` ×${fishN(f)}本`:""}${f.size?` ${fishN(f)>1?"最大":""}${esc(f.size)}cm`:""}${u?`<div class="fish-photos"><img src="${u}" class="zoom" alt="釣果写真"></div>`:""}</div>`; }).join("")
       : `<div class="fishline" style="color:#9fc0db">釣果なし（ボウズ）</div>`;
     const tideInfo = r.tide ? `<div class="kv"><b>潮汐:</b> ${esc(r.tide.harborName||"")}${r.tide.sunrise?` ／ 🌅${esc(r.tide.sunrise)} 🌇${esc(r.tide.sunset||"")}`:""}</div>` : "";
     // 釣行時間の表示：開始〜終了（旧データは単一time）
@@ -1670,7 +1693,7 @@ async function renderHistory(){
       <div class="top">
         <div>
           <div class="dt">${esc(r.date)} ${timeStr}</div>
-          <div class="loc">📍 ${esc(r.loc||"場所未記入")}${r.lat!=null&&r.lon!=null?`<span class="map-btn">🗺 地図${r.geoSrc==="place"?"（目安）":""}</span>`:""}</div>
+          <div class="loc">📍 ${esc(r.loc||"場所未記入")}${r.lat!=null&&r.lon!=null?`<span class="map-btn">🗺 地図${r.geoSrc==="place"?"（目安）":""}</span>`:""}${r.date?`<span class="tide-link">🌊 この日の潮・天気</span>`:""}</div>
         </div>
         <span class="${badgeClass(r.tideType)}">${esc(r.tideType||"—")}</span>
       </div>
@@ -1696,6 +1719,8 @@ async function renderHistory(){
     div.querySelectorAll(".zoom").forEach(im=>im.onclick=()=>openLightbox(im.src));
     const mapBtn=div.querySelector(".map-btn");
     if(mapBtn) mapBtn.onclick=()=>openMapLightbox(r.lat, r.lon);
+    const tideLink=div.querySelector(".tide-link");
+    if(tideLink) tideLink.onclick=()=>openTideFor(r);
     div.querySelector(".del").onclick=async ()=>{ if(confirm("この記録を削除しますか？")){ await dbDeleteRecord(r.id); markChanged(); await renderHistory(); toast("削除しました"); } };
     div.querySelector(".edit").onclick=()=>startEdit(r);
     div.querySelector(".dup").onclick=()=>{
@@ -1804,7 +1829,7 @@ async function startEdit(r){
   for(const f of fishArr){
     let photoData="";
     if(f.photo){ photoData = (typeof f.photo==="string") ? f.photo : await blobToDataURL(f.photo); }
-    addFishRow(f.name||"", f.size||"", photoData, f.t!=null?f.t:null);
+    addFishRow(f.name||"", f.size||"", photoData, f.t!=null?f.t:null, fishN(f)>1?fishN(f):"");
   }
   // 保存済みの潮汐スナップショットがあれば復元（無ければ場所から取り直す）
   const keepTide = r.tide && !recheck;
@@ -1831,8 +1856,55 @@ function switchView(name){
   if(name==="history") renderHistory();
   if(name==="stats") renderStats();
   if(name==="settings") renderBackupInfo();
+  if(name==="tide") showTideBoard();
   window.scrollTo(0,0);
 }
+
+/* ===================== 潮タブ =====================
+   潮汐・天気ボードは別ページのまま埋め込む。釣行記録（IndexedDB）には触らず、日付と場所だけをやり取りする。 */
+let _tideReady=false, _tidePending=null;
+function tellTide(m){ el("tide-frame").contentWindow.postMessage(m, location.origin==="null"?"*":location.origin); }
+function layoutTideBoard(){ // 上の見出しと下のタブの間いっぱいに広げる
+  const v=el("view-tide");
+  const b=el("backup-banner"); // バックアップの催促が出ているときは、その下から始める
+  v.style.top=(b.style.display!=="none" ? b.offsetTop+b.offsetHeight+8 : document.querySelector("header").offsetHeight)+"px";
+  v.style.bottom=document.querySelector(".tabbar").offsetHeight+"px";
+}
+function showTideBoard(){
+  layoutTideBoard();
+  const fr=el("tide-frame");
+  if(!fr.getAttribute("src")) fr.src="tide/index.html?embed=1"; // 初めて開いたときに読み込む
+  else if(_tideReady && !_tidePending) tellTide({type:"tide-show"});
+}
+function openTideFor(r){ // 履歴から：その釣行の日付と場所で開く
+  const hasGeo=r.lat!=null && r.lon!=null;
+  _tidePending={type:"tide-open", date:r.date, name:r.loc||"", lat:hasGeo?+r.lat:null, lon:hasGeo?+r.lon:null};
+  switchView("tide");
+  if(_tideReady){ tellTide(_tidePending); _tidePending=null; }
+  if(!hasGeo) toast("位置が不明な記録なので、いつもの地点で表示します");
+}
+function recordFromTide(m){ // 潮タブから：見ていた日付と地点を記録画面に入れる
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(m.date||"") || !Number.isFinite(m.lat) || !Number.isFinite(m.lon)) return;
+  if(editingId){
+    if(!confirm("釣行記録を編集中です。編集をやめて、新しい記録を始めますか？（元の記録はそのまま残ります）")) return;
+    resetForm();
+  }else if(el("f-loc").value.trim() || getFish().length){
+    if(!confirm("入力中の記録があります。日付と場所を、潮タブで見ていたものに置き換えますか？（魚・タックル・メモは残ります）")) return;
+  }
+  el("f-date").value=m.date; userEditedDate=true;
+  el("f-loc").value=String(m.name||""); userEditedLoc=true;
+  setGpsMsg("");
+  showLocMap(m.lat, m.lon, "gps"); // 地点の座標をそのまま使う（同じ地名の別の場所に当たらない）
+  boardPinName=el("f-loc").value;
+  updateEndNextLabel();
+  switchView("log"); refreshTide(); redrawTideMarks();
+  toast("日付と場所を入れました");
+}
+window.addEventListener("message", e=>{
+  if(e.source!==el("tide-frame").contentWindow || !e.data) return;
+  if(e.data.type==="tide-ready"){ _tideReady=true; if(_tidePending){ tellTide(_tidePending); _tidePending=null; } }
+  if(e.data.type==="tide-record") recordFromTide(e.data);
+});
 
 /* ===================== 分析 ===================== */
 let statsSp="";
@@ -1872,7 +1944,7 @@ async function renderStats(){
   const spList=uniqSorted(recs.flatMap(r=>r.fish.map(fishName)));
   statsSp=setOptions(el("stats-sp"), [["","すべての魚種"], ...spList.map(s=>[s,s])], statsSp);
   const hit=f=>isFish(f) && (!statsSp || fishName(f)===statsSp);
-  const cnt=r=>r.fish.filter(hit).length;
+  const cnt=r=>r.fish.filter(hit).reduce((s,f)=>s+fishN(f),0);
   const totalFish=recs.reduce((s,r)=>s+cnt(r),0);
   el("stats-note").textContent = `釣行${recs.length}回・${statsSp?statsSp+" ":""}${totalFish}匹を集計しています。`+(recs.length<10?"記録が少ないうちは偏りが大きいので、目安として見てください。":"");
 
@@ -1881,16 +1953,16 @@ async function renderStats(){
   recs.forEach(r=>r.fish.filter(hit).forEach(f=>{
     const nm=fishName(f)||"（名前なし）";
     const s=bySp.get(nm)||{n:0, sizes:[], best:null};
-    s.n++;
+    s.n+=fishN(f);
     const sz=parseFloat(f.size);
-    if(isFinite(sz) && sz>0){ s.sizes.push(sz); if(!s.best || sz>s.best.sz) s.best={sz, date:r.date, loc:r.loc||""}; }
+    if(isFinite(sz) && sz>0){ if(fishN(f)===1) s.sizes.push(sz); if(!s.best || sz>s.best.sz) s.best={sz, date:r.date, loc:r.loc||""}; }
     bySp.set(nm, s);
   }));
   const spRows=Array.from(bySp.entries()).sort((a,b)=>b[1].n-a[1].n || a[0].localeCompare(b[0],"ja"));
   el("stats-species").innerHTML = spRows.length ? spRows.map(([nm,s])=>{
     const avg=s.sizes.length ? s.sizes.reduce((a,b)=>a+b,0)/s.sizes.length : null;
     return `<div class="r"><div class="h"><span class="nm">${esc(nm)}</span><span>${s.n}匹${s.best?`　最大 <b>${fmt1(s.best.sz)}cm</b>`:""}</span></div>`+
-      (s.best?`<div class="sub">最大は ${esc(s.best.date)}${s.best.loc?" "+esc(s.best.loc):""}</div><div class="sub">平均 ${fmt1(avg)}cm（サイズを記録した${s.sizes.length}匹）</div>`:`<div class="sub">サイズの記録なし</div>`)+`</div>`;
+      (s.best?`<div class="sub">最大は ${esc(s.best.date)}${s.best.loc?" "+esc(s.best.loc):""}</div>${avg!=null?`<div class="sub">平均 ${fmt1(avg)}cm（1匹ずつサイズを記録した${s.sizes.length}匹）</div>`:""}`:`<div class="sub">サイズの記録なし</div>`)+`</div>`;
   }).join("") : `<div class="note" style="margin-top:0;">まだ釣果がありません。</div>`;
 
   // --- 潮回り別（1回あたり） ---
@@ -1933,7 +2005,7 @@ async function renderStats(){
     : "釣れた時刻（写真の撮影時刻）と潮汐のわかる釣果がまだありません。";
   el("stats-hour").innerHTML = timed ? barsHtml(HOUR_BINS.map((l,i)=>({label:l, value:hour[i], text:`${hour[i]}匹`, sub:rate(hourIn[i], hourMin[i])}))) : "";
   el("stats-hour-note").textContent = timed
-    ? `釣れた時刻のわかる${timed}匹が対象。匹数はよく釣りに行く時間帯ほど多くなります。`+(spanTrips?`「1時間あたり」は、開始・終了時間を入れた釣行${spanTrips}回から計算し、合計2時間以上釣りをした時間帯にだけ出します。`:"釣行の開始・終了時間を入れると、1時間あたりの匹数も出ます。")
+    ? `釣れた時刻のわかる${timed}匹が対象。匹数はよく釣りに行く時間帯ほど多くなります。本数でまとめた記録は、時刻のわかる写真の1匹だけを数えます。`+(spanTrips?`「1時間あたり」は、開始・終了時間を入れた釣行${spanTrips}回から計算し、合計2時間以上釣りをした時間帯にだけ出します。`:"釣行の開始・終了時間を入れると、1時間あたりの匹数も出ます。")
     : "釣れた時刻（写真の撮影時刻）のわかる釣果がまだありません。";
 
   // --- 月別 ---
@@ -2035,6 +2107,7 @@ async function init(){
   el("f-loc").addEventListener("input", ()=>{ userEditedLoc=true; });
   el("f-date").addEventListener("change", refreshTide);
   el("f-date").addEventListener("change", refreshWx);
+  el("f-loc").addEventListener("change", ()=>{ if(boardPinName!=null && el("f-loc").value.trim()!==boardPinName.trim()) hideLocMap(); }); // 潮タブの地点から別の場所に変えたら、前のピンを残さない
   el("f-loc").addEventListener("change", refreshTide); // 場所確定（blur/Enter）で潮汐を自動取得
   // 釣行 開始・終了時間 → 日付またぎの判定、潮汐グラフの帯と天気の時刻を更新（手動入力）
   const onSpanChange=onTripTimesChanged;
@@ -2062,8 +2135,10 @@ async function init(){
   el("map-lightbox").onclick=closeMapLightbox;
   // 写真の位置が実際の釣り場と違うとき用：ピンを外し、場所名があればその位置で出し直す
   el("loc-map-clear").onclick=e=>{ e.preventDefault(); hideLocMap(); photoLocLocked=false; setGpsMsg(""); refreshTide(); };
+  window.addEventListener("resize", ()=>{ if(el("view-tide").classList.contains("on")) layoutTideBoard(); });
   window.addEventListener("resize", ()=>{ if(currentTide && el("view-log").classList.contains("on")) drawTide(el("tide-canvas"), currentTide, tripSpan(), collectFishMarks(), currentTide2); });
 
+  switchView("tide"); // 最初の画面は潮汐
   refreshTide(); // 起動時は場所未入力 → 案内表示
 }
 document.addEventListener("DOMContentLoaded", init);
