@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#071a2b"><title>沈下メーター</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{font-family:system-ui,"Hiragino Sans","Yu Gothic UI",sans-serif;background:#071a2b;color:#e9f3fb;display:flex;flex-direction:column;font-size:16px;overflow:hidden}
+main{flex:1;overflow:auto;padding:10px 12px;min-height:0}
+main[hidden]{display:none}
+#m{display:flex;flex-direction:column;gap:10px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid #2b4d68;background:#10314a;border-radius:10px;padding:10px 14px;min-height:46px}
+button.on{background:#ffd34d;color:#12202c;border-color:#ffd34d;font-weight:700}
+button.pri{background:#1d8fe0;border-color:#1d8fe0;font-weight:700}
+button.del{background:none;border-color:#6b3b3b;color:#ffaaa0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
+select,input{width:100%;min-height:46px;background:#0c2438;border:1px solid #2b4d68;border-radius:10px;padding:8px 10px}
+label{font-size:13px;color:#a9c3d6;display:block}
+#big{flex:1;min-height:210px;border-radius:18px;border:2px solid #2b6b96;background:linear-gradient(#0f4b74,#08263d);display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;overflow:hidden;user-select:none;touch-action:manipulation;width:100%}
+#big.run{border-color:#ffd34d}
+#big.hit{background:linear-gradient(#a56a00,#4b3000)}
+#d{font-size:clamp(64px,24vw,130px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#d small{font-size:.35em;margin-left:4px}
+#s{font-size:26px;font-variant-numeric:tabular-nums}
+#g{font-size:16px;color:#bfe0f5;margin-top:8px;padding:0 10px;text-align:center}
+.card{background:#0d2a41;border:1px solid #21445e;border-radius:12px;padding:12px;margin-bottom:10px}
+.card h3{margin:0 0 4px;font-size:17px}.sub{color:#a9c3d6;font-size:14px;line-height:1.6}
+nav{display:flex;border-top:1px solid #21445e;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;background:none;color:#a9c3d6;min-height:54px}
+nav button.on{background:#10314a;color:#ffd34d}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:5px;text-align:right;border-bottom:1px solid #1b3d56}th{color:#a9c3d6;font-weight:400;font-size:13px}
+/* 釣果ノートに埋め込んだとき：下に釣果ノートのタブが並ぶので、こちらのタブは上へ */
+html.embed nav{order:-1;border-top:0;border-bottom:1px solid #21445e;padding:0}html.embed nav button{min-height:44px}
+/* 声で計測中の画面。誤タッチを防ぐため全面をふさぐ。黒は電池の節約 */
+#vo{position:fixed;inset:0;z-index:9;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;touch-action:none;user-select:none;-webkit-user-select:none}
+#vo[hidden]{display:none}
+#voS{font-size:22px;font-weight:700}#vo.run #voS{color:#ffd34d}
+#voD{font-size:clamp(64px,24vw,130px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#voI{color:#a9c3d6;font-size:15px;line-height:1.6;min-height:3.2em}
+#voB{width:80%;height:12px;border-radius:6px;background:#1a2b38;overflow:hidden}#voB i{display:block;height:100%;width:0;background:#4b6b80}#voB i.v{background:#ffd34d}
+#voX{margin-top:26px;width:80%;min-height:64px;background:linear-gradient(90deg,#1d8fe0 var(--p,0%),#10314a 0);touch-action:none;-webkit-touch-callout:none}
+</style></head><body>
+<main id="m">
+ <div class="row"><label style="flex:2">ルアー<select id="lure"></select></label><label>PEライン<select id="line"></select></label></div>
+ <div class="row" id="flows"><button data-u="0">流れなし</button><button data-u="1">ゆるい</button><button data-u="2">速い</button></div>
+ <div class="row" id="modes"><button data-m="free">フリーフォール</button><button data-m="ten">テンションフォール</button></div>
+ <div class="row" id="voRow" hidden><button class="pri" id="voGo" style="flex:2">🎤 声で計測</button><label>声の感度<select id="sens"><option value="0">低い</option><option value="1">ふつう</option><option value="2">高い</option></select></label></div>
+ <button id="big"><div id="d"></div><div id="s"></div><div id="g"></div></button>
+ <div id="after" class="card" hidden style="margin:0">
+  <div class="row"><button class="pri" id="save">記録する</button><button id="calib">水深が分かるので補正</button><button id="trip" hidden>釣行の記録へ</button></div></div>
+ <div class="row"><label>この水深で知らせる<select id="target"></select></label><label>1mごとに<select id="tick"><option value="0">知らせない</option><option value="1">音と振動</option><option value="2">声で読み上げ</option></select></label></div>
+</main>
+<main id="l" hidden></main><main id="r" hidden></main>
+<div id="vo" hidden><div id="voS"></div><div id="voD"></div><div id="voI"></div><div id="voB"><i></i></div><div class="sub">声の大きさ（黄色＝声と判定）</div><button id="voX">2秒長押しで終了</button></div>
+<nav><button data-t="m" class="on">計測</button><button data-t="l">ルアー</button><button data-t="r">記録</button></nav>
+<script src="voice.js"></script><script src="gate.js"></script>
+<script>
+"use strict";
+const EMBED=window.parent!==window&&new URLSearchParams(location.search).has("embed");   // 釣果ノートの中
+if(EMBED)document.documentElement.classList.add("embed");
+const tell=m=>parent.postMessage(m,location.origin==="null"?"*":location.origin);
+const $=i=>document.getElementById(i),RHO=1025,G=9.8;
+/* c: 抵抗面積の係数  b: 水中で残る重さの割合。どれも一般的な沈下速度に合わせた近似値 */
+const TYPES={
+ jh:{n:"ジグヘッド＋ワーム",b:.91,cda:l=>2.75e-4*(l.len/5)**2},
+ jig:{n:"メタルジグ",b:.91,cda:l=>7.5e-5*l.g**(2/3)},
+ vib:{n:"鉄板バイブ",b:.86,cda:l=>9.5e-5*l.g**(2/3)},
+ egi:{n:"エギ",b:.2,cda:l=>1.15e-4*l.g**(2/3)},
+ plug:{n:"シンキングプラグ",b:.15,cda:l=>2.28e-4*l.g**(2/3)}};
+const FLOW=[0,.3,.7];               // 流れの目安(m/s): なし・ゆるい・速い
+function speed(l,E,z,k){            // その深さでの沈下速度(m/s)。E={pe:号数,u:流れ}
+  const T=TYPES[l.type],W0=l.g/1000*T.b*G,A=T.cda(l),d=.165e-3*Math.sqrt(E.pe);let v=.3;
+  // 流れに押されたラインがルアーを引き上げる分。水中のラインの長さは深さと同じとみなす近似
+  const W=Math.max(.15*W0,W0-.35*.5*RHO*1.1*d*z*FLOW[E.u]**2);
+  for(let i=0;i<8;i++){const cf=.02+.6/Math.max(v*d/1e-6,1);v=.5*v+.5*Math.sqrt(2*W/(RHO*(A+cf*Math.PI*d*z)))}
+  return v*k}
+function depthAt(l,E,k,t){let z=0;const n=Math.max(1,Math.ceil(t/.1)),h=t/n;for(let i=0;i<n;i++)z+=h*speed(l,E,z,k);return z}
+function timeTo(l,E,k,D){let z=0,t=0;const h=D/60;for(let i=0;i<60;i++){t+=h/speed(l,E,z+h/2,k);z+=h}return t}
+function solveK(l,E,D,t){let a=.05,b=10;for(let i=0;i<50;i++){const m=Math.sqrt(a*b);depthAt(l,E,m,t)<D?a=m:b=m}return Math.sqrt(a*b)}
+const env=()=>({pe:S.pe,u:S.flow});
+const MODEK={free:1,ten:.75};
+function kOf(l,mode){               // 補正は同じ落とし方を優先。無ければもう一方から換算
+  const cs=l.cal||[],same=cs.filter(c=>c.mode===mode),use=same.length?same:cs;
+  if(!use.length)return{k:MODEK[mode],n:0,err:[.3,.4,.5][S.flow]};
+  const m=use.reduce((a,c)=>a+Math.log(c.k/MODEK[c.mode]),0)/use.length;
+  return{k:Math.exp(m)*MODEK[mode],n:same.length,err:(!same.length?.25:same.length>1?.1:.15)+(same.some(c=>(c.u||0)===S.flow)?0:.1)}}
+/* ---- 保存 ---- */
+const KEY="sinkdepth1";
+let S={lures:[{id:1,name:"ジグヘッド1g＋2インチ",type:"jh",g:1,len:5},{id:2,name:"ジグヘッド3g＋2インチ",type:"jh",g:3,len:5},{id:3,name:"メタルジグ10g",type:"jig",g:10},{id:4,name:"メタルジグ30g",type:"jig",g:30},{id:5,name:"鉄板バイブ15g",type:"vib",g:15}],cur:1,pe:.3,flow:0,mode:"free",target:0,tick:0,sens:1,log:[]};
+try{const o=JSON.parse(localStorage.getItem(KEY));if(o&&o.lures)S=Object.assign(S,o)}catch(e){}
+const put=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert("保存できませんでした")}};
+const cur=()=>S.lures.find(l=>l.id===S.cur)||S.lures[0];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+/* ---- 通知 ---- */
+let ac;function beep(f,ms){if(vo)f+=1700; /* 声の判定と重ならない高さにする */try{ac=ac||new AudioContext();ac.resume();const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.frequency.value=f;g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+ms/1000);o.connect(g).connect(ac.destination);o.start();o.stop(t+ms/1000)}catch(e){}}
+function vib(ms){if(vo)return; /* 振動はマイクに入るので止める */if(window.Android)Android.vib(ms);else if(navigator.vibrate)navigator.vibrate(ms)}
+/* 数字の読み上げ（voice.js の音をつなぐ） */
+const clips={};let sayEnd=0,saying=[];
+function say(keys,cut){if(typeof VOICE==="undefined")return;
+  try{ac=ac||new AudioContext();ac.resume();const now=ac.currentTime;
+    if(cut){saying.forEach(n=>{try{n.stop()}catch(e){}});sayEnd=0}
+    if(sayEnd-now>.3)return;                        // 前の読み上げが残っていたら飛ばす
+    let t=Math.max(now+.02,sayEnd);saying=[];
+    for(const k of keys){
+      if(!clips[k]){const b=atob(VOICE[k]),c=clips[k]=ac.createBuffer(1,b.length,16000),d=c.getChannelData(0);for(let i=0;i<b.length;i++)d[i]=(b.charCodeAt(i)-128)/128}
+      const n=ac.createBufferSource();n.buffer=clips[k];n.connect(ac.destination);n.start(t);t+=clips[k].duration;saying.push(n)}
+    sayEnd=t}catch(e){}}
+function num(n){n=Math.floor(n);if(n>59)return[];const a=[];if(n>9)a.push(String(n-n%10));if(n%10||!n)a.push(String(n%10));return a}
+const sayDepth=z=>{const[a,b]=z.toFixed(1).split(".");if(+a<60)say([...num(+a),"p",b,"m"],true)};
+/* ---- 計測 ---- */
+let run=null,res=null,wl=null,vo=null;const HW=window.Android?"（音量ボタンでも可）":"";
+const lim=(z,e)=>`${(z*(1-e)).toFixed(1)}〜${(z*(1+e)).toFixed(1)}m`;
+function paint(){
+  const l=cur(),K=kOf(l,S.mode);
+  $("big").classList.toggle("run",!!run);
+  if(run){const t=(performance.now()-run.t0)/1000;
+    while(run.t+.05<=t){run.z+=.05*speed(run.l,run.E,run.z,run.K.k);run.t+=.05}
+    show(run.z,t);$("g").textContent="着底したらタップ"+HW;
+    if(S.tick&&Math.floor(run.z)>run.m){run.m=Math.floor(run.z);if(S.tick===2)say([...num(run.m),"m"]);else{beep(880,90);vib(60)}}
+    if(S.target&&!run.hit&&run.z>=S.target){run.hit=1;$("big").classList.add("hit");beep(1500,500);vib(500)}
+    if(t>600)stop()}
+  else if(res){show(res.z,res.t);$("g").textContent=`目安 ${lim(res.z,res.K.err)}　タップで次の計測`}
+  else{show(0,0);$("g").textContent=`着水したらタップ${HW}　5mまで約${timeTo(l,env(),K.k,5).toFixed(0)}秒`+(K.n?"・補正済み":"・未補正")}
+  $("save").textContent=res&&res.log?"メモを付ける":"記録する";
+  $("after").hidden=!res||!!run;if(vo)voPaint()}
+function show(z,t){$("d").innerHTML=z.toFixed(1)+"<small>m</small>";$("s").textContent=t.toFixed(1)+" 秒"}
+/* 画面の点灯を保つ。計測中か、声で計測している間だけ */
+async function wake(){if(window.Android||!navigator.wakeLock||document.hidden)return;
+  if(run||vo){if(!wl||wl.released)try{wl=await navigator.wakeLock.request("screen");if(!run&&!vo)wake()}catch(e){}}
+  else if(wl){wl.release().catch(()=>{});wl=null}}
+function start(at){const l=cur();res=null;beep(660,60);vib(40);run={t0:at||performance.now(),t:0,z:0,m:0,l,E:env(),mode:S.mode,K:kOf(l,S.mode),iv:setInterval(paint,60)};wake();paint()}
+function stop(at){const t=((at||performance.now())-run.t0)/1000;clearInterval(run.iv);$("big").classList.remove("hit");
+  res={t,z:depthAt(run.l,run.E,run.K.k,t),l:run.l,E:run.E,mode:run.mode,K:run.K};run=null;wake();
+  if(vo){res.log=entry(res,"");res.log.auto=1;S.log.unshift(res.log);
+    if(S.log.length>500){const i=S.log.findLastIndex(x=>x.auto&&!x.memo);if(i>0)S.log.splice(i,1)}
+    put();sayDepth(res.z)}
+  else{beep(440,120);vib(80)}
+  paint()}
+const entry=(r,memo)=>({d:Date.now(),lure:r.l.name,z:r.z,t:r.t,err:r.K.err,memo});
+/* ---- 声で計測 ---- */
+const WL='class P extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.i=0}process(I){const x=I[0][0];if(x)for(let i=0;i<x.length;i++){this.b[this.i++]=x[i];if(this.i===1024){this.port.postMessage({b:this.b,t:currentTime+(i+1)/sampleRate});this.i=0}}return true}}registerProcessor("tap",P)';
+async function voOpen(){
+  const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  try{
+    if(!ac.voTap){const u=URL.createObjectURL(new Blob([WL],{type:"text/javascript"}));await ac.audioWorklet.addModule(u);URL.revokeObjectURL(u);ac.voTap=1}
+    const src=ac.createMediaStreamSource(st),nd=new AudioWorkletNode(ac,"tap",{numberOfOutputs:0,channelCount:1,channelCountMode:"explicit"}),g=new VoiceGate(ac.sampleRate,S.sens);
+    let n=0,base=null,held=0;src.connect(nd);
+    nd.port.onmessage=e=>{const{b,t}=e.data;if(base===null)base=t-b.length/ac.sampleRate;
+      const h=g.feed(b);if(g.voiced)held=5;
+      if(++n%4===0&&vo){const i=$("voB").firstChild;i.style.width=Math.min(100,Math.max(0,100+25*Math.log10(g.level/.1+1e-6)))+"%";i.classList.toggle("v",held>0);held=Math.max(0,held-4)}
+      if(h!=null)heard(performance.now()-(ac.currentTime-(base+h))*1000)};
+    st.getAudioTracks()[0].onended=()=>{if(vo)voLost()};
+    return{st,src,nd}
+  }catch(e){st.getTracks().forEach(t=>t.stop());throw e}}
+function voClose(m){if(!m)return;m.nd.port.onmessage=null;m.src.disconnect();m.st.getTracks().forEach(t=>{t.onended=null;t.stop()})}
+let voBusy=false;
+async function voStart(){
+  if(run)return alert("先に計測を止めてください");if(vo||voBusy)return;
+  if(!navigator.mediaDevices||typeof VoiceGate==="undefined")return alert("このブラウザでは声の計測を使えません");
+  voBusy=true;$("voGo").disabled=true;
+  try{ac=ac||new AudioContext();ac.resume();const mic=await voOpen();
+    if(!S.voInit){S.voInit=1;if(!S.tick)S.tick=2;put();sel()}   // 初回は読み上げを入れる
+    vo={mic,n:0};res=null;$("vo").hidden=false;if(EMBED)tell({type:"sink-lock",on:true});wake();paint()}
+  catch(e){alert(e.name==="NotAllowedError"?"マイクが許可されていません。ブラウザのサイト設定でマイクを許可してください。":"マイクを使えませんでした（"+e.name+"）")}
+  finally{voBusy=false;$("voGo").disabled=false}}
+function voEnd(){const m=vo&&vo.mic;if(run)stop();vo=null;voClose(m);$("vo").hidden=true;if(EMBED)tell({type:"sink-lock",on:false});wake();paint()}
+function voLost(){beep(500,900);voEnd();alert("マイクが止まったので、声の計測を終了しました")}
+function heard(at){if(!vo)return;
+  if(run){if(at-run.t0>=1000){vo.n++;stop(at)}}
+  else start(at)}
+function voPaint(){$("vo").classList.toggle("run",!!run);
+  $("voS").textContent=run?"計測中　着底したら短く声を":"待機中　着水したら短く声を";
+  $("voD").textContent=(run?run.z:res?res.z:0).toFixed(1)+"m";
+  $("voI").textContent=run?run.l.name:res?`前回 ${res.t.toFixed(1)}秒・目安 ${lim(res.z,res.K.err)}　記録済み（${vo.n}投目）`:"「はい」のように短く。長い会話には反応しません。画面は消さないでください。"}
+document.addEventListener("visibilitychange",async()=>{if(document.hidden)return;wake();
+  if(vo){const v=vo;try{await ac.resume();voClose(v.mic);v.mic=null;const m=await voOpen();if(vo===v)v.mic=m;else voClose(m)}catch(e){if(vo===v)voLost()}}});
+{let t0=0,iv=0;const b=$("voX"),end=()=>{clearInterval(iv);b.style.setProperty("--p","0%")};   // 2秒の長押しで終了
+ b.onpointerdown=()=>{end();t0=performance.now();iv=setInterval(()=>{const p=(performance.now()-t0)/2000;b.style.setProperty("--p",Math.min(100,p*100)+"%");if(p>=1){end();voEnd()}},40)};
+ b.onpointerup=b.onpointercancel=b.onpointerleave=end;b.oncontextmenu=e=>e.preventDefault()}
+$("voRow").hidden=!!window.Android;$("voGo").onclick=voStart;$("sens").onchange=e=>{S.sens=+e.target.value;put()};
+/* 釣果ノートの記録画面へ渡す1行 */
+const line=x=>{const d=new Date(x.d),p=n=>String(n).padStart(2,"0");return`水深 約${x.z.toFixed(1)}m（${x.lure}・${x.t.toFixed(0)}秒・${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${p(d.getMinutes())}）${x.memo||""}`};
+$("trip").hidden=!EMBED;$("trip").onclick=()=>tell({type:"sink-record",text:line(res.log||entry(res,""))});
+let last=0;function tap(){const n=performance.now();if(n-last<350)return;last=n;run?stop():start()}
+window.hw=()=>{if(!$("m").hidden)tap()};
+$("big").onclick=tap;
+$("save").onclick=()=>{const m=prompt("メモ（場所など。空でも可）","")||"";if(res.log)res.log.memo=m;else S.log.unshift(entry(res,m));put();res=null;paint()};
+$("calib").onclick=()=>{const v=prompt("実際の水深は何m？",res.z.toFixed(1));if(v===null)return;const D=parseFloat(v.replace(/[０-９．]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248)));
+  if(!(D>0&&D<300)||res.t<1){alert("水深は0より大きい数字で、計測は1秒以上で補正できます");return}
+  const l=res.l,k=solveK(l,res.E,D,res.t),q=k/MODEK[res.mode];if((q<.4||q>2.5)&&!confirm('ふつうの沈み方と大きく違います。水深・ルアーの重さ・タップの遅れを確認してください。このまま補正しますか？'))return;(l.cal=l.cal||[]).push({mode:res.mode,k,D,t:res.t,pe:res.E.pe,u:res.E.u});
+  res.K=kOf(l,res.mode);res.z=depthAt(l,res.E,res.K.k,res.t);if(res.log){res.log.z=res.z;res.log.err=res.K.err}put();paint()};
+function lock(f){return e=>{if(run){alert("計測中は変更できません");sel();return}f(e);res=null;put();sel();paint()}}
+$("lure").onchange=lock(e=>S.cur=+e.target.value);$("line").onchange=lock(e=>S.pe=+e.target.value);
+$("target").onchange=e=>{S.target=+e.target.value;put()};$("tick").onchange=e=>{S.tick=+e.target.value;put()};
+document.querySelectorAll("#modes button").forEach(b=>b.onclick=lock(()=>S.mode=b.dataset.m));
+document.querySelectorAll("#flows button").forEach(b=>b.onclick=lock(()=>S.flow=+b.dataset.u));
+function sel(){
+  $("lure").innerHTML=S.lures.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join("");$("lure").value=cur().id;
+  $("line").innerHTML=[.1,.15,.2,.3,.4,.5,.6,.8,1,1.2,1.5,2].map(v=>`<option value="${v}">${v}号</option>`).join("");$("line").value=S.pe;
+  $("target").innerHTML='<option value="0">なし</option>'+[...Array(40)].map((_,i)=>`<option value="${i+1}">${i+1}m</option>`).join("");$("target").value=S.target;$("tick").value=S.tick;$("sens").value=S.sens;
+  document.querySelectorAll("#modes button").forEach(b=>b.classList.toggle("on",b.dataset.m===S.mode));document.querySelectorAll("#flows button").forEach(b=>b.classList.toggle("on",+b.dataset.u===S.flow))}
+/* ---- ルアー ---- */
+function lures(){
+  $("l").innerHTML=S.lures.map(l=>{const f=kOf(l,"free");return`<div class="card"><h3>${esc(l.name)}</h3><div class="sub">${TYPES[l.type].n}・${l.g}g・補正${(l.cal||[]).length}回</div>
+  <table><tr><th>水深</th><th>3m</th><th>5m</th><th>10m</th><th>20m</th></tr><tr><th>フリー</th>${[3,5,10,20].map(D=>`<td>${timeTo(l,env(),f.k,D).toFixed(0)}秒</td>`).join("")}</tr></table>
+  <div class="row" style="margin-top:8px"><button data-e="${l.id}">編集</button><button data-c="${l.id}">補正を消す</button><button class="del" data-x="${l.id}">削除</button></div></div>`}).join("")+
+  `<button class="pri" data-e="0" style="width:100%">ルアーを追加</button><div class="card" style="margin-top:10px"><h3>正確にするには</h3><div class="sub">水深が分かる場所で一度沈めて、「水深が分かるので補正」に実際の値を入れます。足元に落とし、色分けPEで出た長さを数えると確実です。補正なしの値は一般的な沈み方からの推定で、3割ほどずれることがあります。<br>流れは見た目で選びます。水面のゴミや泡がゆっくり歩くより遅く流れていれば「ゆるい」、歩く速さに近ければ「速い」が目安です。その場で一度補正しておくと、流れの影響も込みで合います。遠投した時は、実際より深めに出ます。</div></div>`;
+  $("l").querySelectorAll("[data-e]").forEach(b=>b.onclick=()=>edit(+b.dataset.e));
+  $("l").querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>{const l=S.lures.find(l=>l.id==b.dataset.c);if((l.cal||[]).length&&confirm("このルアーの補正を消しますか？")){l.cal=[];res=null;put();lures()}});
+  $("l").querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{if(S.lures.length<2)return alert("最後の1つは削除できません");if(confirm("削除しますか？")){S.lures=S.lures.filter(l=>l.id!=b.dataset.x);S.cur=cur().id;res=null;put();lures()}})}
+function edit(id){const l=S.lures.find(l=>l.id===id)||{name:"",type:"jh",g:3,len:5};
+  $("l").innerHTML=`<div class="card"><label>名前<input id="en" value="${esc(l.name)}"></label><br><label>種類<select id="et">${Object.entries(TYPES).map(([k,t])=>`<option value="${k}">${t.n}</option>`).join("")}</select></label><br>
+  <label>重さ（g）<input id="eg" type="number" inputmode="decimal" step="0.1" value="${l.g}"></label><br><label id="ew">ワームの長さ（cm、2インチ＝5cm）<input id="el" type="number" inputmode="decimal" step="0.5" value="${l.len||5}"></label><br><div class="row"><button id="ec">やめる</button><button class="pri" id="eo">保存</button></div></div>`;
+  $("et").value=l.type;const f=()=>$("ew").hidden=$("et").value!=="jh";$("et").onchange=f;f();$("ec").onclick=lures;
+  $("eo").onclick=()=>{const g=+$("eg").value,len=+$("el").value;if(!(g>0&&g<1000&&len>0&&len<50))return alert("重さと長さを確認してください");
+    const o={type:$("et").value,g,len};if(id&&(o.type!==l.type||o.g!==l.g||o.len!==(l.len||5)))o.cal=[];
+    o.name=$("en").value.trim()||TYPES[o.type].n+g+"g";if(id)Object.assign(l,o);else{o.id=Date.now();S.lures.push(o);S.cur=o.id}res=null;put();lures()}}
+/* ---- 記録 ---- */
+function logs(){$("r").innerHTML=S.log.length?S.log.map((x,i)=>`<div class="card row"><div style="flex:3"><h3>約${x.z.toFixed(1)}m <span class="sub">（${lim(x.z,x.err)}）</span></h3><div class="sub">${new Date(x.d).toLocaleString("ja-JP",{dateStyle:"short",timeStyle:"short"})}・${esc(x.lure)}・${x.t.toFixed(1)}秒${x.memo?"<br>"+esc(x.memo):""}</div></div>${EMBED?`<button data-s="${i}">釣行へ</button>`:""}<button class="del" data-i="${i}">削除</button></div>`).join(""):'<div class="card sub">まだ記録がありません。計測後に「記録する」を押すとここに残ります。</div>';
+  $("r").querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>tell({type:"sink-record",text:line(S.log[+b.dataset.s])}));
+  $("r").querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>{if(confirm("この記録を削除しますか？")){S.log.splice(+b.dataset.i,1);put();logs()}})}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{if(run)return alert("先に計測を止めてください");for(const t of"mlr")$(t).hidden=t!==b.dataset.t;document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));({m(){sel();paint()},l:lures,r:logs})[b.dataset.t]()});
+sel();paint();
+</script></body></html>

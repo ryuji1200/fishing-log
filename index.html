@@ -119,8 +119,9 @@
   .tabbar button.on{color:var(--accent);}
   .view{display:none;}
   .view.on{display:block;}
-  #view-tide.on{position:fixed; left:0; right:0; top:0; bottom:0; z-index:10; background:var(--bg);}
-  #view-tide iframe{width:100%; height:100%; border:0; display:block;}
+  #view-tide.on, #view-sink.on{position:fixed; left:0; right:0; top:0; bottom:0; z-index:10; background:var(--bg);}
+  #view-tide iframe, #view-sink iframe{width:100%; height:100%; border:0; display:block;}
+  #view-sink.lock{top:0 !important; bottom:0 !important; z-index:60;} /* 声で計測中は下のタブも隠して誤タッチを防ぐ */
   .rec{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px;}
   .rec .top{display:flex; justify-content:space-between; align-items:center; gap:8px;}
   .rec .dt{font-weight:700; font-size:15px;}
@@ -303,11 +304,14 @@
   <!-- ========== 潮タブ（潮汐・天気ボード tide/index.html を埋め込む） ========== -->
   <section id="view-tide" class="view on"><iframe id="tide-frame" title="潮汐・天気ボード"></iframe></section>
 
+  <!-- ========== 水深タブ（沈下メーター sink/index.html を埋め込む） ========== -->
+  <section id="view-sink" class="view"><iframe id="sink-frame" title="沈下メーター" allow="microphone; screen-wake-lock; autoplay"></iframe></section>
+
   <!-- ========== 設定タブ ========== -->
   <section id="view-settings" class="view">
     <div class="card">
       <p class="sec-title">データのバックアップ</p>
-      <div class="note" style="margin-top:0; margin-bottom:12px;">釣行記録と写真はこのスマホ／ブラウザ内（IndexedDB）に保存されます。写真も含めて端末の空き容量まで（数百MB〜GB級）保存できます。機種変更前やブラウザのデータ削除前に書き出しておくと安心です（写真も一緒に書き出されます）。</div>
+      <div class="note" style="margin-top:0; margin-bottom:12px;">釣行記録と写真はこのスマホ／ブラウザ内（IndexedDB）に保存されます。写真も含めて端末の空き容量まで（数百MB〜GB級）保存できます。機種変更前やブラウザのデータ削除前に書き出しておくと安心です（写真と、水深タブのルアー・補正・計測も一緒に書き出されます）。</div>
       <button class="btn alt" id="export-btn">データを書き出す（JSON）</button>
       <label class="btn ghost" style="margin-top:10px; text-align:center; display:block;">
         データを読み込む
@@ -355,6 +359,7 @@
 <nav class="tabbar">
   <button data-view="tide" class="on"><span class="ic">🌊</span>潮</button>
   <button data-view="log"><span class="ic">📝</span>記録</button>
+  <button data-view="sink"><span class="ic">⚓</span>水深</button>
   <button data-view="history"><span class="ic">📚</span>履歴</button>
   <button data-view="stats"><span class="ic">📊</span>分析</button>
   <button data-view="settings"><span class="ic">⚙️</span>設定</button>
@@ -1857,6 +1862,8 @@ function switchView(name){
   if(name==="stats") renderStats();
   if(name==="settings") renderBackupInfo();
   if(name==="tide") showTideBoard();
+  if(name==="sink") showSink();
+  if(name==="log") buildTackleChips(); // 水深タブで足したルアーを反映
   window.scrollTo(0,0);
 }
 
@@ -1864,8 +1871,8 @@ function switchView(name){
    潮汐・天気ボードは別ページのまま埋め込む。釣行記録（IndexedDB）には触らず、日付と場所だけをやり取りする。 */
 let _tideReady=false, _tidePending=null;
 function tellTide(m){ el("tide-frame").contentWindow.postMessage(m, location.origin==="null"?"*":location.origin); }
-function layoutTideBoard(){ // 上の見出しと下のタブの間いっぱいに広げる
-  const v=el("view-tide");
+function layoutTideBoard(id="view-tide"){ // 上の見出しと下のタブの間いっぱいに広げる（水深タブと共用）
+  const v=el(id);
   const b=el("backup-banner"); // バックアップの催促が出ているときは、その下から始める
   v.style.top=(b.style.display!=="none" ? b.offsetTop+b.offsetHeight+8 : document.querySelector("header").offsetHeight)+"px";
   v.style.bottom=document.querySelector(".tabbar").offsetHeight+"px";
@@ -1905,6 +1912,45 @@ window.addEventListener("message", e=>{
   if(e.data.type==="tide-ready"){ _tideReady=true; if(_tidePending){ tellTide(_tidePending); _tidePending=null; } }
   if(e.data.type==="tide-record") recordFromTide(e.data);
 });
+
+/* ===================== 水深タブ =====================
+   沈下メーターも別ページのまま埋め込む。ルアー・補正・計測の記録は localStorage の SINK_KEY にあり、釣行記録（IndexedDB）とは別。 */
+const SINK_KEY="sinkdepth1";
+function sinkData(){ try{ const d=JSON.parse(localStorage.getItem(SINK_KEY)); return d&&Array.isArray(d.lures)?d:null; }catch(e){ return null; } }
+function showSink(){
+  layoutTideBoard("view-sink");
+  const fr=el("sink-frame");
+  if(!fr.getAttribute("src")) fr.src="sink/index.html?embed=1";
+}
+window.addEventListener("message", e=>{
+  if(e.source!==el("sink-frame").contentWindow || !e.data) return;
+  if(e.data.type==="sink-lock") el("view-sink").classList.toggle("lock", !!e.data.on);
+  if(e.data.type==="sink-record"){ // 計測結果を、入力中の記録のメモに1行足す
+    const ta=el("f-memo"), t=String(e.data.text||"").slice(0,300);
+    if(ta.value.includes(t)) return toast("もう入っています");
+    ta.value=(ta.value.trim() ? ta.value.replace(/\s*$/,"")+"\n" : "")+t;
+    toast("記録のメモに入れました（保存はまだです）");
+  }
+});
+// 読み込んだバックアップのルアーと計測を、今あるものに足す。同じルアーは補正の多いほうを残す
+function mergeSink(d){
+  if(!d || !Array.isArray(d.lures)) return;
+  const okL=l=>l && typeof l.id==="number" && typeof l.name==="string" && ["jh","jig","vib","egi","plug"].includes(l.type) && l.g>0;
+  const okG=x=>x && [x.d,x.z,x.t,x.err].every(Number.isFinite) && typeof x.lure==="string";
+  const inL=d.lures.filter(okL), inG=(Array.isArray(d.log)?d.log:[]).filter(okG);
+  if(!inL.length) return;
+  const cur=sinkData();
+  let out;
+  if(!cur) out=Object.assign({}, d, {lures:inL, log:inG});
+  else{
+    const m=new Map(cur.lures.map(l=>[l.id,l]));
+    inL.forEach(l=>{ const c=m.get(l.id); if(!c || (l.cal||[]).length>(c.cal||[]).length) m.set(l.id,l); });
+    const g=new Map([...inG, ...(cur.log||[])].map(x=>[x.d,x]));
+    out=Object.assign({}, cur, {lures:[...m.values()], log:[...g.values()].sort((a,b)=>b.d-a.d)});
+  }
+  localStorage.setItem(SINK_KEY, JSON.stringify(out));
+  const fr=el("sink-frame"); if(fr.getAttribute("src")) fr.contentWindow.location.reload(); // 開いている画面が古い内容で上書きしないように
+}
 
 /* ===================== 分析 ===================== */
 let statsSp="";
@@ -2031,7 +2077,9 @@ function buildLocUI(){
 }
 function buildTackleChips(){
   const chips=el("tackle-chips"); chips.innerHTML="";
-  COMMON_TACKLE.forEach(t=>{ const c=document.createElement("span"); c.className="chip"; c.textContent="+ "+t;
+  // 水深タブのルアー（最初から入っている見本は、選択中か補正済みのものだけ）
+  const sd=sinkData(), mine=sd ? sd.lures.filter(l=>l.id>100 || (l.cal||[]).length || l.id===sd.cur).map(l=>l.name) : [];
+  [...new Set([...mine, ...COMMON_TACKLE])].forEach(t=>{ const c=document.createElement("span"); c.className="chip"; c.textContent="+ "+t;
     c.onclick=()=>{ const ta=el("f-tackle"); ta.value=ta.value? ta.value.replace(/\s*$/,"")+"\n"+t : t; }; chips.appendChild(c); });
 }
 let toastTimer;
@@ -2056,7 +2104,7 @@ async function exportData(){
     }
     out.push(rec);
   }
-  const data={records:out, locations:loadLocs(), exportedAt:new Date().toISOString()};
+  const data={records:out, locations:loadLocs(), sink:sinkData(), exportedAt:new Date().toISOString()};
   const blob=new Blob([JSON.stringify(data)],{type:"application/json"});
   const url=URL.createObjectURL(blob);
   const a=document.createElement("a"); a.href=url; a.download=`釣果ノート_${ymd(new Date())}.json`; a.click();
@@ -2083,8 +2131,9 @@ function importData(file){
           await dbPutRecord(r);
         }
         if(d.locations) saveLocs(Array.from(new Set([...d.locations,...loadLocs()])).slice(0,20));
+        try{ mergeSink(d.sink); }catch(e){ console.warn("水深データの読み込みに失敗", e); }
         markChanged();
-        buildLocUI(); await renderHistory(); toast("読み込みました");
+        buildLocUI(); buildTackleChips(); await renderHistory(); toast("読み込みました");
       }
     }catch(e){ alert("読み込みに失敗しました: "+e.message); }
   };
@@ -2135,13 +2184,15 @@ async function init(){
   el("map-lightbox").onclick=closeMapLightbox;
   // 写真の位置が実際の釣り場と違うとき用：ピンを外し、場所名があればその位置で出し直す
   el("loc-map-clear").onclick=e=>{ e.preventDefault(); hideLocMap(); photoLocLocked=false; setGpsMsg(""); refreshTide(); };
-  window.addEventListener("resize", ()=>{ if(el("view-tide").classList.contains("on")) layoutTideBoard(); });
+  window.addEventListener("resize", ()=>{ if(el("view-tide").classList.contains("on")) layoutTideBoard(); if(el("view-sink").classList.contains("on")) layoutTideBoard("view-sink"); });
   window.addEventListener("resize", ()=>{ if(currentTide && el("view-log").classList.contains("on")) drawTide(el("tide-canvas"), currentTide, tripSpan(), collectFishMarks(), currentTide2); });
 
   switchView("tide"); // 最初の画面は潮汐
   refreshTide(); // 起動時は場所未入力 → 案内表示
 }
 document.addEventListener("DOMContentLoaded", init);
+// 圏外でも開けるように、画面のファイルを端末に置いておく（sw.js）。記録データには触らない
+if("serviceWorker" in navigator && location.protocol!=="file:") navigator.serviceWorker.register("sw.js").catch(e=>console.warn("圏外対応を使えません", e));
 </script>
 </body>
 </html>
