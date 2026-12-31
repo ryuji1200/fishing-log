@@ -65,6 +65,7 @@ main{max-width:1200px;margin:0 auto;padding:14px;display:grid;grid-template-colu
 .fs-week{display:grid;grid-template-columns:repeat(10,minmax(60px,1fr));gap:6px;overflow-x:auto;padding:2px}
 .fs-week button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 2px;cursor:pointer;font:inherit;font-size:12px;color:var(--ink);line-height:1.45}
 .fs-week button.sel{outline:2px solid #123a5c}.fs-week b{display:block;font-size:20px;line-height:1.3}
+.fs-weekh{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px;margin:0 0 8px}
 .fs-sel{margin-left:auto;font-size:13px;color:var(--sub);font-weight:400}.fs-sel select{font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:#fff}
 .g4{color:#08704f}.g3{color:#3f7a1f}.g2{color:#a86400}.g1{color:#77808a}
 .tag.g4,.tag.g3{background:#e3f4ec}.tag.g2{background:#fdf1dc}.tag.g1{background:#eef0f2}
@@ -150,13 +151,14 @@ if(EMBED) document.documentElement.classList.add("embed");
       </div>
     </section>
     <section class="card">
-      <h2 style="display:flex;align-items:center;flex-wrap:wrap;gap:8px">釣りおすすめ度<label class="fs-sel">行く時間帯 <select id="fsBand"></select></label></h2>
+      <h2 id="fsTitle">釣りおすすめ度</h2>
       <div id="fsBox"></div>
+      <div class="fs-weekh"><b>10日分の点数</b><label class="fs-sel">行く時間帯 <select id="fsBand"></select></label></div>
       <div class="fs-week" id="fsWeek"></div>
       <details class="note" style="margin-top:10px"><summary>点数の決め方</summary>
         岸からのシーバス釣りを想定した目安です（釣果を保証するものではありません）。100点の内訳は、潮の動き40、風25、時間帯13、雨12、気温10。<br>
         潮は1時間に25cm以上動くと満点で、上げは下げの85%。風は4m/sまで満点、10m/sで0点。時間帯は夜と日の出・日の入りの前後1時間が満点。気温は12〜28℃が満点。<br>
-        選んだ時間帯の中で、平均点が一番高い3時間をその日の点数にします。風9m/s以上か瞬間14m/s以上は20点まで、雨や雪の時間は、弱くても25点まで、1時間1mm以上なら10点まで、雷の予報は0点です。
+        今日の大きな点数は、開いた時刻を含む1時間のものです。10日分と、今日以外の日の点数は、選んだ時間帯の中で平均点が一番高い3時間のものです。風9m/s以上か瞬間14m/s以上は20点まで、雨や雪の時間は、弱くても25点まで、1時間1mm以上なら10点まで、雷の予報は0点です。
       </details>
     </section>
     <section class="card">
@@ -590,6 +592,7 @@ function bestSlot(hours,date,band,now){  // 時間帯の中で平均点が最高
   }
   return best;
 }
+const nowSlot=(hours,now)=>{ const x=hours.find(x=>x.o.ms<=now&&now<x.o.ms+3600e3); return x&&x.s?{v:x.s.v,g:[x],from:x.hr,to:x.hr+1}:null; };  // いまを含む1時間
 const fsGrade=v=>v>=75?["おすすめ","g4"]:v>=60?["まずまず","g3"]:v>=45?["いまいち","g2"]:["見送り","g1"];
 const fsMark=x=>x>=.8?"◎":x>=.55?"○":x>=.3?"△":"×";
 const pastLimit=date=>date===ymd(jstNow())?Date.now():0;
@@ -603,21 +606,26 @@ async function getWeek(loc){
 }
 function renderFish(){
   const box=document.getElementById("fsBox"), tag=document.getElementById("fsTag");
-  tag.hidden=true;
+  const now=Date.now(), today=selDate===ymd(jstNow());
+  tag.hidden=true; document.getElementById("fsTitle").textContent=today?"今の釣りおすすめ度":"釣りおすすめ度";
   if(!lastWx){box.textContent="読み込み中…";return;}
   if(!lastWx.hourly){box.textContent="天気予報の範囲外なので、点数は出せません。";return;}
-  const loc=curLoc(), b=bestSlot(hourInputs(lastWx,(loc.off||0)*60e3,nearestStation(loc.lat,loc.lon).k),selDate,fsBand,pastLimit(selDate));
-  if(!b){box.textContent=selDate===ymd(jstNow())?"今日のこの時間帯は終わりました。":"この日の天気データがないため、点数は出せません。";return;}
+  const loc=curLoc(), hs=hourInputs(lastWx,(loc.off||0)*60e3,nearestStation(loc.lat,loc.lon).k), best=bestSlot(hs,selDate,fsBand,pastLimit(selDate));
+  const b=today?nowSlot(hs,now):best;   // 今日は開いた時刻の1時間、ほかの日は選んだ時間帯で一番良い3時間
+  if(!b){box.textContent=`${today?"今の時間":"この日"}の天気データがないため、点数は出せません。`;return;}
   const v=Math.round(b.v), [lab,cls]=fsGrade(v), avg=f=>b.g.reduce((s,x)=>s+f(x),0)/b.g.length, P=k=>avg(x=>x.s.p[k]);
   const stop=[...new Set(b.g.map(x=>x.s.stop).filter(Boolean))].join("・");
   const down=b.g.filter(x=>x.o.rate<0).length, dir=down===b.g.length?"下げ潮":down===0?"上げ潮":"潮が切り替わる";
   const max=f=>Math.max(...b.g.map(f)), rain=b.g.reduce((s,x)=>s+(x.o.rain||0),0), dark=b.g.every(x=>x.s.p.time===1);
   const prob=b.g.some(x=>x.o.prob!=null)?`（確率${max(x=>x.o.prob||0)}%）`:"";
   const ps=[["潮","tide",`${dir} 1時間に${Math.round(avg(x=>Math.abs(x.o.rate)))}cm`],["風","wind",`最大${max(x=>x.o.wind).toFixed(1)}m/s 瞬間${max(x=>x.o.gust||0).toFixed(1)}`],
-    ["雨","rain",`${rain.toFixed(1)}mm${prob}`],["気温","temp",`平均${Math.round(avg(x=>x.o.temp))}℃`],["時間帯","time",dark?"夜か朝夕":"明るい時間を含む"]];
-  tag.hidden=false; tag.className="tag "+cls; tag.textContent=`釣り ${v}点 ${lab}`;
+    ["雨","rain",`${rain.toFixed(1)}mm${prob}`],["気温","temp",`平均${Math.round(avg(x=>x.o.temp))}℃`],["時間帯","time",dark?"夜か朝夕":today?"明るい時間":"明るい時間を含む"]];
+  const bv=best&&Math.round(best.v), band=FS_BANDS[fsBand][0].split(" ")[0];
+  const sub=!today?`一番良いのは <b>${b.from}〜${b.to}時</b>`
+    :`今の時間帯 <b>${b.from}〜${b.to}時</b><br><span class="note">${best?`このあとの${band}で一番良いのは ${best.from}〜${best.to}時（<b class="${fsGrade(bv)[1]}" style="font-size:inherit">${bv}点</b>）`:`今日の${band}は終わりました`}</span>`;
+  tag.hidden=false; tag.className="tag "+cls; tag.textContent=`${today?"今の釣り":"釣り"} ${v}点 ${lab}`;
   box.innerHTML=`<div class="fs-top"><div class="fs-num ${cls}">${v}<small> / 100</small></div>
-    <div class="fs-best"><b class="${cls}">${lab}</b>${stop?` <span class="err">${stop}に注意</span>`:""}<br>一番良いのは <b>${b.from}〜${b.to}時</b></div></div>
+    <div class="fs-best"><b class="${cls}">${lab}</b>${stop?` <span class="err">${stop}に注意</span>`:""}<br>${sub}</div></div>
     <div class="fs-parts">${ps.map(([n,k,s])=>`<div>${n}<b>${fsMark(P(k))}</b><span>${s}</span></div>`).join("")}</div>`;
 }
 let fsSeq=0;
@@ -721,13 +729,21 @@ document.addEventListener("click",e=>{
 setInterval(()=>{ if(selDate===ymd(jstNow())){ renderTide(); if(lastWx) renderFish(); } },60e3);
 let rzT=0, lastW=innerWidth; addEventListener("resize",()=>{ if(innerWidth===lastW) return; lastW=innerWidth; clearTimeout(rzT); rzT=setTimeout(renderTide,150); });
 
+/* 開き直したとき（スマホで裏から戻ったときも）、日付・天気・「今」の点数を新しくする */
+let shownDay=ymd(jstNow());
+function reshow(){
+  const t=ymd(jstNow()), wasToday=selDate===shownDay, turned=t!==shownDay; shownDay=t;
+  if(turned&&wasToday) return setDate(t);
+  if(Date.now()-lastAll>30*60e3) renderAll(); else { renderTide(); if(lastWx) renderFish(); }
+}
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden) reshow(); });
+
 /* ---------- 釣果ノートとの連携（埋め込み時のみ） ----------
    釣果の保存データには触らない。日付と地点を渡し合うだけ。 */
 if(EMBED){
   const ORG = location.origin==="null" ? "*" : location.origin;
   const tell = m => parent.postMessage(m, ORG);
   document.getElementById("recBtn").onclick=()=>{ const l=curLoc(); tell({type:"tide-record",date:selDate,name:l.name,lat:l.lat,lon:l.lon}); };
-  let today=ymd(jstNow());
   addEventListener("message",e=>{
     if(e.source!==parent || !e.data) return;
     const m=e.data;
@@ -736,9 +752,7 @@ if(EMBED){
       tempLoc = Number.isFinite(m.lat)&&Number.isFinite(m.lon) ? {id:"_rec",name:String(m.name||"記録の場所"),lat:m.lat,lon:m.lon,off:0} : null;
       setDate(m.date); scrollTo(0,0);
     }else if(m.type==="tide-show"){    // タブを開き直した：古くなっていたら取り直す
-      const t=ymd(jstNow()), wasToday=selDate===today;
-      if(t!==today){ today=t; if(wasToday) return setDate(t); }
-      if(Date.now()-lastAll>30*60e3) renderAll(); else renderTide();
+      reshow();
     }
   });
   tell({type:"tide-ready"});
